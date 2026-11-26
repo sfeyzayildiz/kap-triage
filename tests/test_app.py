@@ -229,3 +229,81 @@ def test_overview_filters_theme_and_night_window(clean_data_dir, monkeypatch):
     assert r_night.status_code == 200 and not db_calls and html.escape(panel.WINDOW_MSG) in r_night.text
     assert '38,5 milyon USD' in r_night.text
     assert client.get('/day/2026-11-02').status_code == 503
+
+
+def test_phase2b_research_and_text_analysis_screens(clean_data_dir, monkeypatch):
+    import json
+    from pathlib import Path
+
+    # Saved morning list on disk so company research on / links to real saved items without touching DuckDB
+    items = [
+        {
+            'news_id': '301',
+            'symbol': 'SVN1',
+            'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-301',
+            'published_at': '2026-11-02 09:12:00',
+            'amount': 38500000.0,
+            'currency': 'USD',
+            'subject': 'elektro-optik sistem',
+            'importance': {'score': 5, 'level': 'high', 'needs_review': False, 'needs_review_reasons': []},
+        },
+        {
+            'news_id': '302',
+            'symbol': 'SGL1',
+            'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-302',
+            'published_at': '2026-11-04 09:30:00',
+            'amount': 840000000.0,
+            'currency': 'TRY',
+            'subject': 'tıbbi cihaz',
+            'importance': {
+                'score': 2,
+                'level': 'medium',
+                'needs_review': True,
+                'needs_review_reasons': ['amount_from_instruction', 'amount_vs_matriks'],
+            },
+        },
+    ]
+    Path(clean_data_dir, 'morning_2026-11-02.jsonl').write_text(json.dumps(items[0]) + '\n', encoding='utf-8')
+    Path(clean_data_dir, 'morning_2026-11-04.jsonl').write_text(json.dumps(items[1]) + '\n', encoding='utf-8')
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: True)
+
+    # / remains open during night window (zero DB reads), renders presets, prepared scenario, journey, Phase 2A profile
+    r = client.get('/?senaryo=SGL1&sirket=SVN1')
+    assert r.status_code == 200 and r.headers['content-security-policy'] == app_module.CSP
+    assert '<script' not in r.text
+    assert 'Hazır senaryo · canlı RAG/LLM değil' in r.text
+    assert 'Bildirimin yolculuğu' in r.text and 'Finansal öncelik' in r.text and 'İnsan incelemesi' in r.text
+    assert 'Bu sonuca nasıl ulaştık?' in r.text and 'Arama puanı bulunmuyor.' in r.text
+    assert 'Tutar içeren bir cümle talimat olarak işaretlendi.' in r.text
+    assert 'Matriks karşılaştırmasında tutar farkı işaretlendi.' in r.text
+    assert 'Örnek kaynak' in r.text and 'href="https://www.kap.org.tr/tr/Bildirim/ornek-' not in r.text
+    assert 'href="/day/2026-11-02#s301"' in r.text and 'href="/kart?senaryo=SGL1"' in r.text
+    assert 'href="/form"' in r.text and 'href="/themes"' in r.text
+
+    # /kart?senaryo=BLS3 shows side-by-side source + extracted fields + journey + Phase 2A profile without calling Ollama
+    live_calls = []
+    monkeypatch.setattr(kart, 'analyze', lambda text: live_calls.append(text) or no_card(text))
+    r_sc = client.get('/kart?senaryo=BLS3')
+    assert r_sc.status_code == 200 and not live_calls
+    assert 'Hazır senaryo · canlı LLM değil' in r_sc.text and '1.250.000 USD' in r_sc.text
+    assert 'KONTROL ET: ikinci okuma farklı tutar' in r_sc.text
+    assert 'Bildirimin yolculuğu' in r_sc.text and 'Bu sonuca nasıl ulaştık?' in r_sc.text
+
+    # POST /kart in scenario mode with exact text matches prepared scenario and NEVER calls Ollama
+    r_exact = client.post('/kart', data={'mode': 'scenario', 'scenario': 'SVN1', 'text': chat.SCENARIO_BY_CODE['SVN1']['text']})
+    assert r_exact.status_code == 200 and not live_calls
+    assert '38.500.000 USD' in r_exact.text and 'Hazır senaryo · canlı LLM değil' in r_exact.text
+
+    # POST /kart in scenario mode with EDITED or UNKNOWN text refuses honestly — NEVER fabricates and NEVER calls Ollama
+    edited = chat.SCENARIO_BY_CODE['SVN1']['text'].replace('38.500.000', '99.000.000')
+    r_edit = client.post('/kart', data={'mode': 'scenario', 'scenario': 'SVN1', 'text': edited})
+    assert r_edit.status_code == 200 and not live_calls
+    assert 'Bu metin kayıtlı hazır senaryolarla eşleşmiyor' in r_edit.text
+    assert 'Sahte sonuç üretilmedi' in r_edit.text and 'href="/kart?senaryo=SVN1"' in r_edit.text
+    assert '38.500.000 USD' not in r_edit.text
+
+    # Theme switch preserves validated / and /kart query parameters and drops arbitrary params
+    r_th1 = client.get('/tema', headers={'Referer': f'{LOCAL}/?senaryo=SGL1&sirket=SVN1&evil=1'}, follow_redirects=False)
+    assert r_th1.status_code == 303 and r_th1.headers['location'] == '/?senaryo=SGL1&sirket=SVN1'
+    r_th2 = client.get('/tema', headers={'Referer': f'{LOCAL}/kart?senaryo=BLS3&evil=1'}, follow_redirects=False)
+    assert r_th2.status_code == 303 and r_th2.headers['location'] == '/kart?senaryo=BLS3'

@@ -1617,6 +1617,29 @@ def theme_back(referer):
         if ref.path == '/genel':
             q = encode_overview_query(parse_overview_params(ref.query))
             return '/genel' + (f'?{q}' if q else '')
+        if ref.path == '/':
+            qs = parse_qs(ref.query)
+            keep = []
+            sc = (qs.get('senaryo') or [''])[0].strip().upper()
+            if sc in chat.SCENARIO_BY_CODE:
+                keep.append(('senaryo', sc))
+            sym = (qs.get('sirket') or [''])[0].strip().upper()
+            if sym and sym.isascii() and sym.isalnum() and len(sym) <= 8:
+                keep.append(('sirket', sym))
+            konu = ' '.join((qs.get('konu') or [''])[0].split())[:80]
+            if konu:
+                keep.append(('konu', konu))
+            q = urlencode(keep)
+            return '/' + (f'?{q}' if q else '')
+        if ref.path == '/kart':
+            qs = parse_qs(ref.query)
+            sc = (qs.get('senaryo') or [''])[0].strip().upper()
+            if sc in chat.SCENARIO_BY_CODE:
+                return f'/kart?{urlencode([("senaryo", sc)])}'
+            ornek = (qs.get('ornek') or [''])[0].strip()
+            if ornek.isascii() and ornek.isdigit():
+                return f'/kart?{urlencode([("ornek", ornek)])}'
+            return '/kart'
         return ref.path + ('?' + ref.query if ref.query and ref.path == '/form' else '')
     return '/'
 

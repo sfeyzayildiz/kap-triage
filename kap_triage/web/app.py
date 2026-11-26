@@ -136,9 +136,35 @@ async def not_found(request, exc):
 # --- pages ------------------------------------------------------------------
 
 
+def saved_research_items():
+    """Saved morning-list items across available days (JSONL files only; never opens DuckDB)."""
+    items = []
+    for day in panel.available_days():
+        for item in panel.load_day(day) or ():
+            items.append({**item, '_day': day})
+    return items
+
+
 @app.get('/')
 def home(request: Request):
-    return page(request, 200, 'KAP asistanı', chat.render_body(chat.HISTORY))
+    qs = parse_qs(request.url.query)
+    raw_sc = (qs.get('senaryo') or [''])[0].strip().upper()
+    scenario = raw_sc if raw_sc in chat.SCENARIO_BY_CODE else None
+    company = (qs.get('sirket') or [''])[0].strip().upper() or None
+    topic = (qs.get('konu') or [''])[0].strip()[:80]
+    return page(
+        request,
+        200,
+        'KAP asistanı',
+        chat.render_body(
+            chat.HISTORY,
+            scenario=scenario,
+            company=company,
+            topic=topic,
+            saved_items=saved_research_items(),
+            reviews=panel.load_reviews(),
+        ),
+    )
 
 
 @app.get('/days')
@@ -279,8 +305,23 @@ def theme_week(request: Request, week: str):
 
 @app.get('/kart')
 def kart_form(request: Request):
-    text = kart.example_text((parse_qs(request.url.query).get('ornek') or [''])[0])
-    return kart_page(request, 200, kart.render_body(text))
+    qs = parse_qs(request.url.query)
+    ornek = (qs.get('ornek') or [''])[0]
+    if ornek:
+        return kart_page(request, 200, kart.render_body(kart.example_text(ornek)))
+    raw_sc = (qs.get('senaryo') or [''])[0].strip().upper()
+    sc = chat.SCENARIO_BY_CODE.get(raw_sc)
+    if sc:
+        journey = chat.render_journey(
+            sc['journey'],
+            caption='Hazır sentetik senaryo akışıdır; canlı model çıkarımı veya doğrulaması çalıştırılmadı.',
+        )
+        return kart_page(
+            request,
+            200,
+            kart.render_body(sc['text'], '', kart.render_scenario_card_html(sc), scenario=sc, journey=journey),
+        )
+    return kart_page(request, 200, kart.render_body())
 
 
 @app.get('/onay')
@@ -386,17 +427,54 @@ async def form_ask(request: Request):
 async def kart_card(request: Request):
     data = await read_form(request, kart.MAX_BODY)
     text, link = data.get('text', ''), data.get('link', '')
+    mode = (data.get('mode') or 'live').strip().lower()
+    raw_sc = (data.get('scenario') or '').strip().upper()
     if not text.strip() or len(text) > kart.MAX_CHARS:
         return kart_page(
             request,
             200,
             kart.render_body(
-                text[: kart.MAX_CHARS], link, '<p class="flag">Metin boş ya da 30.000 karakterden uzun.</p>'
+                text[: kart.MAX_CHARS],
+                link,
+                '<p class="flag">Metin boş ya da 30.000 karakterden uzun.</p>',
+                scenario=raw_sc if raw_sc in chat.SCENARIO_BY_CODE else None,
+            ),
+        )
+    if mode == 'scenario':
+        matched = chat.match_scenario_text(text)
+        if matched:
+            journey = chat.render_journey(
+                matched['journey'],
+                caption='Hazır sentetik senaryo akışıdır; canlı model çıkarımı veya doğrulaması çalıştırılmadı.',
+            )
+            return kart_page(
+                request,
+                200,
+                kart.render_body(
+                    text, link, kart.render_scenario_card_html(matched), scenario=matched, journey=journey
+                ),
+            )
+        return kart_page(
+            request,
+            200,
+            kart.render_body(
+                text,
+                link,
+                kart.render_unmatched_notice(selected_code=raw_sc),
             ),
         )
     card = await run_in_threadpool(kart.analyze, text)
+    sentence = None
+    if kart.RUN_ERROR not in (card.get('needs_review_reasons') or []):
+        sentence = kart.source_sentence(text, card.get('amount'))[0]
+    journey = chat.render_journey(
+        kart.live_journey_steps(card, sentence),
+        caption='Yerel çıkarım ve doğrulama sonuçlarına dayalı bildirim yolculuğudur.',
+    )
     return kart_page(
-        request, 200, kart.render_body(text, link, kart.render_card_html(card, text, kart.safe_link(link)))
+        request,
+        200,
+        kart.render_body(text, link, kart.render_card_html(card, text, kart.safe_link(link)), journey=journey),
     )
 
 

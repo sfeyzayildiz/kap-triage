@@ -91,6 +91,20 @@ def test_check_statuses_reports_both_judge_warnings_and_honest_provider():
     assert 'geçti' not in both['provider'] and 'doğrulandı' not in both['provider']
 
 
+def test_scenario_matching_refuses_edited_and_unknown_texts():
+    from kap_triage.web import chat
+
+    svn1 = chat.SCENARIO_BY_CODE['SVN1']
+    assert chat.match_scenario_text(svn1['text']) is svn1
+    assert chat.match_scenario_text('  ' + svn1['text'].replace(' ', '  \n ') + '  ') is svn1
+    assert chat.match_scenario_text(svn1['text'] + ' ek cümle.') is None
+    assert chat.match_scenario_text('Bilinmeyen serbest bildirim metni 10.000.000 TL.') is None
+    assert chat.match_scenario_text('   ') is None
+    body = kart.render_scenario_card_html(chat.SCENARIO_BY_CODE['SGL1'])
+    assert 'Hazır senaryo' in body and 'Örnek kaynak' in body
+    assert 'href="https://www.kap.org.tr/tr/Bildirim/ornek-' not in body
+
+
 def test_card_is_escaped():
     evil = '<script>alert(1)</script> 5.000.000 TL bedelli <b>iş</b>'
     d = analyze(
