@@ -205,14 +205,17 @@ def search(index, query_vector, symbol=None, before=None, exclude=None, k=5, on_
 RERANK_K = 20  # docs/rerank_rule.md: adopted 2026-11-08 for question search
 
 
-def doc_texts(news_ids):
+def doc_texts(news_ids, sources=None):
     """Document text (same as the index input) for the given ids; one short read-only DB read."""
     wanted = set(news_ids)
-    return {
-        str(nid): doc_text(sym, pub, upd, corr, head, text)
-        for nid, url, sym, pub, upd, corr, head, text in load_rows(DB_PATH)
-        if str(nid) in wanted
-    }
+    documents = {}
+    for nid, _, sym, pub, upd, corr, head, text in load_rows(DB_PATH):
+        nid = str(nid)
+        if nid in wanted:
+            documents[nid] = doc_text(sym, pub, upd, corr, head, text)
+            if sources is not None and text:
+                sources[nid] = text
+    return documents
 
 
 @lru_cache(maxsize=1)
@@ -234,12 +237,18 @@ def rerank_hits(question, hits, texts, score):
     return [{**with_text[i], 'rerank_score': float(s[i])} for i in order] + rest
 
 
-def search_question(index, question, symbol=None, k=5, score=None, texts=None, on_day=None, period=None):
+def search_question(
+    index, question, symbol=None, k=5, score=None, texts=None, on_day=None, period=None, *, sources=None
+):
     """Question search as measured: embed the question, top RERANK_K, cross-encoder rerank, top k."""
     hits = search(index, embed_query(question), symbol=symbol, k=RERANK_K, on_day=on_day, period=period)
-    texts = texts if texts is not None else doc_texts([h['news_id'] for h in hits])
+    hits = [{**hit, 'search_rank': rank} for rank, hit in enumerate(hits, 1)]
+    texts = texts if texts is not None else doc_texts([h['news_id'] for h in hits], sources)
     score = score or (lambda pairs: reranker().predict(pairs, show_progress_bar=False))
-    return rerank_hits(question, hits, texts, score)[:k]
+    return [
+        {**hit, 'rerank_rank': rank} if 'rerank_score' in hit else hit
+        for rank, hit in enumerate(rerank_hits(question, hits, texts, score)[:k], 1)
+    ]
 
 
 def similar_earlier(index, news_id, k=3):

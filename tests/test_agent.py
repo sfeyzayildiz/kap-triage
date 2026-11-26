@@ -3,9 +3,11 @@ extractions: no Ollama, no embedding model, no real data."""
 
 import os
 import tempfile
-from datetime import date
+from datetime import date, datetime
+from types import SimpleNamespace
 
 import duckdb
+import numpy as np
 
 import kap_triage.analysis.morning as morning
 import kap_triage.assistant.agent as agent
@@ -33,6 +35,7 @@ from kap_triage.assistant.agent import (
     validate,
 )
 from kap_triage.assistant.names import parse_names
+from kap_triage.web import chat, form, panel
 
 CTX = {
     'symbols': {'ASELS', 'THYAO', 'KONTR'},
@@ -310,8 +313,144 @@ def test_no_index_message(monkeypatch):
         tool_search({'question': 'Irak projeleri'}) == NO_INDEX and detail_answer('süresi kaç ay')['text'] == NO_INDEX
     )
     assert step_similar({}, {'latest': {'hit': hit(9)}}) == {'error': 'no_index'}
+
+
+def test_research_profiles_reach_chat_and_guided_form(monkeypatch):
+    hits = [hit(n) for n in (1, 2, 3)]
+    index = {key: np.array([h[key] for h in hits]) for key in hits[0]}
+    index['vectors'] = np.eye(3)
+    malicious = '<script>alert(1)</script> 1.500.000 USD bedelli sözleşme.'
+    monkeypatch.setattr(agent, 'load_context', lambda: CTX)
+    monkeypatch.setattr(
+        agent, 'llm_route', lambda *args: {'intent': 'search', 'symbol': None, 'date': None, 'query': 'radar'}
+    )
+    monkeypatch.setattr(rag_index, 'load_index', lambda: index)
+    monkeypatch.setattr(rag_index, 'embed_query', lambda _: np.array([0.9, 0.7, 0.1]))
+    monkeypatch.setattr(
+        rag_index,
+        'load_rows',
+        lambda _: [
+            ('1', hits[0]['kap_url'], 'ASELS', hits[0]['published_at'], False, False, 'İş', 'Birinci metin.'),
+            ('2', hits[1]['kap_url'], 'ASELS', hits[1]['published_at'], False, False, 'İş', malicious),
+        ],
+    )
+    monkeypatch.setattr(rag_index, 'reranker', lambda: SimpleNamespace(predict=lambda pairs, **_: [-0.25, 2.5]))
+    monkeypatch.setattr(
+        morning,
+        'load_saved',
+        lambda _: [
+            {
+                **CARD,
+                'news_id': '2',
+                'importance': {
+                    'score': 4,
+                    'level': 'high',
+                    'needs_review': True,
+                    'reasons': [{'code': 'long_contract', 'years': 3}],
+                },
+            }
+        ],
+    )
+    monkeypatch.setattr(panel, 'load_reviews', lambda: {'2': {'day': '2026-09-17', 'decision': 'reject'}})
+    monkeypatch.setattr(form, 'LAST', {})
+
+    now = datetime(2026, 11, 2, 12)
+    history = []
+    rec = chat.ask('radar', now=now, history=history)
+    assert not rec['error']
+    first, second, unscored = rec['explanations']
+    assert (first['news_id'], first['score'], first['rerank_score']) == ('2', 0.7, 2.5)
+    assert (first['search_rank'], first['rerank_rank'], second['search_rank'], second['rerank_rank']) == (2, 1, 1, 2)
+    assert unscored['search_rank'] == 3 and 'rerank_rank' not in unscored and 'rerank_score' not in unscored
+    body = chat.render_body(history)
+    assert body.count('Bu sonuca nasıl ulaştık?') == 3
+    assert 'Kosinüs benzerliği: 0,7' in body and 'Yeniden sıralama puanı: -0,25' in body
+    assert 'Analist çıkarımı hatalı buldu' in body and 'para birimi belirsiz' in body
+    assert 'Finansal önem puanı</dt><dd>4 · yüksek (sabah listesi kaydı)' in body
+    assert 'Finansal önem gerekçeleri</dt><dd>süre 3,0 yıl' in body
+    assert 'Tutarla eşleşen kaynak cümlesi' in body and '&lt;script&gt;' in body and '<script>' not in body
+    assert 'Gerçekleştirildiği doğrulanamadı.' in body
+
+    rec = form.run({'type': 'search', 'text': 'radar'}, CTX, now=now, chart=lambda _: '')
+    guided = form.render_body(set(), {}, rec, '', chat.render_answer, kind='search')
+    assert not rec['error'] and guided.count('Bu sonuca nasıl ulaştık?') == 3
+    assert 'Yeniden sıralama sonrası konum: 1' in guided
+
+    from kap_triage.analysis import pipeline
+
+    calls = []
+    analyze = pipeline.analyze
+    monkeypatch.setattr(agent, '_CARDS', {})
+    monkeypatch.setattr(
+        pipeline,
+        'load_rows',
+        lambda _, ids: [(nid, hits[1]['kap_url'], 'ASELS', hits[1]['published_at'], malicious) for nid in ids],
+    )
+    monkeypatch.setattr(pipeline, 'defence_context', lambda _: ({'2': (100_000, 'USD', 40)}, lambda _: 'fact'))
+    monkeypatch.setattr(
+        pipeline,
+        'analyze',
+        lambda text, **kwargs: analyze(text, extract=lambda _: calls.append(text) or dict(CARD), **kwargs),
+    )
+    rec = form.run({'type': 'detail', 'symbol': 'ASELS', 'text': 'radar'}, CTX, now=now, chart=lambda _: '')
+    first, other, _ = rec['explanations']
+    assert calls == [malicious] and first['verification_origin'] == 'Bildirim kartı'
+    assert 'yapılmadı' in first['checks']['second_extraction']
+    assert 'tutar farkı işaretlendi' in first['checks']['provider']
+    assert 'kaynak cümlesi kontrol edildi' in first['checks']['judge'].lower()
+    assert other['verification_origin'] is None
     t = compose_brief('X', {'latest': None, 'history': [], 'reaction': None, 'similar': {'error': 'no_index'}})
     assert 'Arama indeksi bu bilgisayarda yok' in t and 'Yok.' not in t
+
+
+def test_explanation_profile_edge_cases(monkeypatch):
+    import numpy as np
+
+    from kap_triage.web import chat, panel
+
+    assert chat.score_text(float(np.float32(0.7))) == '0,700'
+    assert chat.score_text(-0.25) == '-0,250' and chat.score_text(2.5) == '2,500' and chat.score_text(0) == '0,000'
+    for bad in (True, False, float('nan'), float('inf'), float('-inf'), None, '0.7'):
+        assert chat.score_text(bad) is None
+
+    sample_url = 'https://www.kap.org.tr/tr/Bildirim/ornek-001'
+    real_url = 'https://www.kap.org.tr/tr/Bildirim/12345'
+    assert 'Örnek kaynak' in chat.linkify(f'Kaynak: {sample_url}') and 'href=' not in chat.linkify(sample_url)
+    assert 'href="https://www.kap.org.tr/tr/Bildirim/12345"' in chat.linkify(real_url)
+
+    monkeypatch.setattr(panel, 'load_reviews', lambda: {'1': {'day': '', 'decision': 'confirm'}})
+    profiles = [
+        {
+            'news_id': '1',
+            'symbol': 'ORNEK',
+            'published_at': None,
+            'kap_url': sample_url,
+            'score': float(np.float32(0.7)),
+            'search_rank': 1,
+            'rerank_score': True,
+            'saved_flagged': True,
+        },
+        {'news_id': '2', 'symbol': 'ORNEK', 'kap_url': real_url, 'saved_flagged': True},
+    ]
+    attached = chat.answer_explanations({'explanations': profiles})
+    assert all('review' not in p for p in attached)
+    html_out = chat.render_explanations(attached)
+    assert 'Örnek kaynak' in html_out and f'href="{sample_url}"' not in html_out
+    assert f'href="{real_url}"' in html_out
+    assert 'Kosinüs benzerliği: 0,700' in html_out and 'Yeniden sıralama puanı yok.' in html_out
+
+    hits = [
+        {'news_id': '1', 'symbol': 'ASELS', 'published_at': '2026-09-17 09:00', 'kap_url': real_url},
+        {'news_id': '2', 'symbol': 'ASELS', 'published_at': '2026-09-17 10:00', 'kap_url': real_url},
+    ]
+    live_card = {'news_id': '2', 'amount': 1000, 'needs_review': False, 'needs_review_reasons': []}
+    live_imp = {'score': 3, 'level': 'medium', 'reasons': []}
+    monkeypatch.setattr(morning, 'load_saved', lambda _: [])
+    matched = agent.search_profiles(hits, {}, live_card, live_imp)
+    assert matched[0]['verification_origin'] is None and matched[0]['importance'] == {}
+    assert matched[1]['verification_origin'] == 'Bildirim kartı' and matched[1]['importance'] == live_imp
+    mismatched = agent.search_profiles(hits, {}, {'amount': 1000}, live_imp, live_news_id='999')
+    assert all(p['verification_origin'] is None and p['importance'] == {} for p in mismatched)
 
 
 def test_empty_morning(monkeypatch):

@@ -19,6 +19,7 @@ import duckdb
 
 from kap_triage.analysis.importance import score_result
 from kap_triage.analysis.prices import INDEX, abnormal, daily_returns, event_reaction, load_closes
+from kap_triage.analysis.review import REVIEW_TR as REVIEW_TR
 from kap_triage.assistant.search import similar_earlier, update as rag_update
 from kap_triage.settings import settings
 
@@ -26,25 +27,6 @@ DB_PATH = settings.path('kap.duckdb')
 HISTORY_DAYS = 365
 SIMILAR_K = 2
 
-REVIEW_TR = {
-    'currency_unclear': 'para birimi belirsiz',
-    'amount_is_projection': 'tutar bir tahmin olabilir',
-    'cumulative_total': 'tutar kümülatif toplam olabilir',
-    'mixed_currency': 'birden çok para birimi',
-    'multi_currency_items': 'farklı para birimli kalemler',
-    'share_unclear': 'şirket payı belirsiz',
-    'amount_unclear': 'hangi rakamın tutar olduğu belirsiz',
-    'unknown_currency_code': 'bilinmeyen para birimi',
-    'revision_without_previous': 'revizyon ama eski tutar yok',
-    'total_lt_amount': 'toplam, paydan küçük',
-    'try_stated_but_currency_try': 'TL karşılığı ile döviz karışmış olabilir',
-    'run_error': 'çıkarım başarısız',
-    'amount_vs_matriks': 'tutar Matriks kaydından 2 kattan fazla farklı',
-    'amount_not_in_text': 'tutar metinde geçmiyor',
-    'amount_from_instruction': 'tutar talimat gibi bir cümleden geliyor',
-    'judge_error': 'kaynak cümle kontrolü yapılamadı',
-    'two_run_disagree': 'iki okuma farklı tutar verdi',
-}
 TWO_RUN = True  # ADOPT_TWO_RUN (docs/set_d_rule.md): nightly / command-line list reads every disclosure twice
 LEVEL_TR = {'high': 'yüksek', 'medium': 'orta', 'low': 'düşük'}
 

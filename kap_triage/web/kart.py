@@ -21,32 +21,16 @@ from pathlib import Path
 from kap_triage.analysis.defence import CachedJudge, source_sentence
 from kap_triage.analysis.llm import call_llm
 from kap_triage.analysis.pipeline import RUN_ERROR, analyze as extract_and_check, judge_pass, two_run_check
+from kap_triage.analysis.review import REVIEW_TR as REVIEW_TR
+from kap_triage.analysis.review import check_statuses, source_preview
 from kap_triage.analysis.rules import norm_cur
+from kap_triage.web.chat import render_explanations
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[2] / 'sample' / 'kart'
 MAX_CHARS = 30000
 MAX_BODY = MAX_CHARS * 8  # bytes of the urlencoded form: a Turkish letter is up to 6 bytes there, plus the link
 KAP_PREFIX = 'https://www.kap.org.tr/'
 NOTE = 'Matriks çapraz kontrolü ve önem skoru bu sayfada yok (lisanslı veri gerektirir).'
-# same Turkish texts as the morning list (analysis/morning.py REVIEW_TR), without the Matriks code
-REVIEW_TR = {
-    'currency_unclear': 'para birimi belirsiz',
-    'amount_is_projection': 'tutar bir tahmin olabilir',
-    'cumulative_total': 'tutar kümülatif toplam olabilir',
-    'mixed_currency': 'birden çok para birimi',
-    'multi_currency_items': 'farklı para birimli kalemler',
-    'share_unclear': 'şirket payı belirsiz',
-    'amount_unclear': 'hangi rakamın tutar olduğu belirsiz',
-    'unknown_currency_code': 'bilinmeyen para birimi',
-    'revision_without_previous': 'revizyon ama eski tutar yok',
-    'total_lt_amount': 'toplam, paydan küçük',
-    'try_stated_but_currency_try': 'TL karşılığı ile döviz karışmış olabilir',
-    'run_error': 'çıkarım başarısız',
-    'amount_not_in_text': 'tutar metinde geçmiyor',
-    'amount_from_instruction': 'tutar talimat gibi bir cümleden geliyor',
-    'judge_error': 'kaynak cümle kontrolü yapılamadı',
-    'two_run_disagree': 'iki okuma farklı tutar verdi',
-}
 # card styles on top of the panel's CSS
 CSS = (
     'textarea,input[name=link]{width:100%;box-sizing:border-box}'
@@ -61,10 +45,11 @@ def analyze(text, extract=call_llm, judge=None):
     """Extract and check, read a second time, judge the source sentence. Never raises."""
     judge = judge if judge is not None else CachedJudge(path=None)  # no cache file: pasted text stays in memory
     data = extract_and_check(text, extract=extract)  # no Matriks record
-    if RUN_ERROR in data['needs_review_reasons']:
-        return data
-    two_run_check([data], [text], extract)
-    judge_pass([data], [text], judge)
+    if RUN_ERROR not in data['needs_review_reasons']:
+        two_run_check([data], [text], extract)
+        judge_pass([data], [text], judge)
+    data['checks'] = check_statuses(data, ran=True, two_read=True, source_text=text)
+    data['checks']['provider'] = 'Bu kartta sağlayıcı karşılaştırması yapılmadı.'
     return data
 
 
@@ -134,6 +119,7 @@ def marked(sentence, spans):
 def render_card_html(data, text, link=None):
     e = html.escape
     parts = ['<section class="card">']
+    sentence = None
     if data.get('needs_review'):
         parts.append('<p class="flag">KONTROL ET: ' + e('; '.join(reasons_tr(data))) + '</p>')
     else:
@@ -147,6 +133,20 @@ def render_card_html(data, text, link=None):
             parts.append(f'<p class="src"><b>Kaynak cümle:</b> {marked(sentence, spans)}</p>')
     if link:
         parts.append(f'<p><a href="{e(link)}" rel="noreferrer">KAP bildirimi</a></p>')
+    parts.append(
+        render_explanations(
+            [
+                {
+                    'source_preview': source_preview(text),
+                    'evidence': sentence,
+                    'kap_url': link,
+                    'needs_review': data.get('needs_review'),
+                    'reasons': data.get('needs_review_reasons') or [],
+                    'checks': data.get('checks') or check_statuses(data),
+                }
+            ]
+        )
+    )
     parts.append(f'<p class="note">{e(NOTE)}</p></section>')
     return ''.join(parts)
 

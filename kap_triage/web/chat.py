@@ -11,15 +11,19 @@ Usage:
 """
 
 import html
+import math
 import re
 import threading
 import time
 from datetime import datetime
 
+from kap_triage.analysis.review import CHECK_LABELS, REVIEW_TR
+
 MAX_QUESTION = 500
 MAX_HISTORY = 50
 URL_RE = re.compile(r'https?://[^\s|<>"]+')
 KAP_RE = re.compile(r'^https://(www\.)?kap\.org\.tr/')
+SAMPLE_KAP_RE = re.compile(r'^https://(www\.)?kap\.org\.tr/tr/Bildirim/ornek-')
 EXAMPLES = [
     'Bugün neye bakmalıyım?',
     '17 Eylül 2026 bildirimleri',
@@ -63,7 +67,9 @@ def linkify(line):
     for m in URL_RE.finditer(line):
         url = m.group(0).rstrip('.,;:)')
         out.append(e(line[pos : m.start()]))
-        if KAP_RE.match(url):
+        if SAMPLE_KAP_RE.match(url):
+            out.append('<span class="badge">Örnek kaynak</span>')
+        elif KAP_RE.match(url):
             out.append(f'<a href="{e(url)}" target="_blank" rel="noopener noreferrer">KAP bildirimi</a>')
         else:
             out.append(e(url))
@@ -85,6 +91,106 @@ def render_answer(text):
     return ''.join(lines)
 
 
+def answer_explanations(answer):
+    """Attach only analyst decisions for the matching saved morning-list record."""
+    profiles = answer.get('explanations') or []
+    if not any(p.get('saved_flagged') for p in profiles):
+        return profiles
+    from kap_triage.web.panel import load_reviews
+
+    try:
+        reviews = load_reviews()
+    except (OSError, ValueError, KeyError, TypeError):
+        return profiles
+    attached = []
+    for profile in profiles:
+        review = reviews.get(profile.get('news_id'))
+        day = (profile.get('published_at') or '')[:10]
+        if profile.get('saved_flagged') and review and day and review.get('day') == day:
+            profile = {**profile, 'review': review}
+        attached.append(profile)
+    return attached
+
+
+def score_text(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return f'{value:.3f}'.replace('.', ',')
+
+
+def render_explanations(profiles):
+    parts = []
+    for profile in profiles:
+        label = ' · '.join(filter(None, (profile.get('symbol'), (profile.get('published_at') or '')[:10])))
+        summary = 'Bu sonuca nasıl ulaştık?' + (f' · {label}' if label else '')
+        parts.append(f'<details><summary>{e(summary)}</summary><dl>')
+
+        cosine, rerank = score_text(profile.get('score')), score_text(profile.get('rerank_score'))
+        search = []
+        if cosine is not None or profile.get('search_rank') is not None or rerank is not None:
+            search.append(f'Kosinüs benzerliği: {cosine}' if cosine is not None else 'Kosinüs benzerliği kaydedilmedi.')
+            if profile.get('search_rank') is not None:
+                search.append(f'İlk arama sırası: {profile["search_rank"]}')
+            search.append(f'Yeniden sıralama puanı: {rerank}' if rerank is not None else 'Yeniden sıralama puanı yok.')
+            if rerank is not None and profile.get('rerank_rank') is not None:
+                search.append(f'Yeniden sıralama sonrası konum: {profile["rerank_rank"]}')
+            search.append('Arama belge düzeyinde sıralandı; eşleşme cümlesi kaydedilmedi.')
+        parts.append(f'<dt>Arama uygunluğu</dt><dd>{e(" · ".join(search) or "Arama puanı bulunmuyor.")}</dd>')
+
+        importance = profile.get('importance') or {}
+        points = importance.get('score')
+        level = {'high': 'yüksek', 'medium': 'orta', 'low': 'düşük'}.get(importance.get('level'))
+        imp = ' · '.join(filter(None, (str(points) if points is not None else None, level)))
+        if imp and profile.get('importance_saved'):
+            imp += ' (sabah listesi kaydı)'
+        parts.append(f'<dt>Finansal önem puanı</dt><dd>{e(imp or "Puan kaydı bulunmuyor.")}</dd>')
+        if profile.get('importance_reasons'):
+            parts.append(f'<dt>Finansal önem gerekçeleri</dt><dd>{e(" · ".join(profile["importance_reasons"]))}</dd>')
+
+        needs_review = profile.get('needs_review')
+        status = (
+            'Kontrol işareti var.'
+            if needs_review is True
+            else ('Kayıtlı uyarı yok.' if needs_review is False else 'Doğrulama kaydı bulunmuyor.')
+        )
+        origin = profile.get('verification_origin')
+        if search and origin != 'Bildirim kartı':
+            status += ' Arama sırasında kontroller yeniden çalıştırılmadı.'
+        parts.append(f'<dt>Doğrulama durumu</dt><dd>{e(f"{origin} · " if origin else "")}{e(status)}</dd>')
+        decision = {'confirm': 'Analist doğruladı', 'reject': 'Analist çıkarımı hatalı buldu'}.get(
+            (profile.get('review') or {}).get('decision')
+        )
+        if decision:
+            parts.append(f'<dt>Sabah listesi analist kararı</dt><dd>{e(decision)}</dd>')
+        elif profile.get('saved_flagged'):
+            parts.append('<dt>Sabah listesi analist kararı</dt><dd>Kayıtlı karar bulunamadı.</dd>')
+        if profile.get('reasons'):
+            reasons = [REVIEW_TR.get(code, f'Kayıtlı gerekçe kodu: {code}') for code in profile['reasons']]
+            parts.append(f'<dt>Kontrol gerekçeleri</dt><dd>{e(" · ".join(reasons))}</dd>')
+        for key, title in CHECK_LABELS.items():
+            value = (profile.get('checks') or {}).get(key) or 'Gerçekleştirildiği doğrulanamadı.'
+            parts.append(f'<dt>{e(title)}</dt><dd>{e(value)}</dd>')
+        parts.append('</dl>')
+
+        if profile.get('evidence'):
+            parts.append(
+                f'<p><b>Tutarla eşleşen kaynak cümlesi</b></p><blockquote>{e(profile["evidence"])}</blockquote>'
+            )
+        excerpt = profile.get('source_preview')
+        parts.append(
+            f'<p><b>Kaynak metninden alıntı</b></p><blockquote>{e(excerpt)}</blockquote>'
+            if excerpt
+            else '<p>Kaynak metni bu sonuç için gösterilemiyor.</p>'
+        )
+        url = profile.get('kap_url') or ''
+        if SAMPLE_KAP_RE.match(url) and URL_RE.fullmatch(url):
+            parts.append('<p><span class="badge">Örnek kaynak</span></p>')
+        elif KAP_RE.match(url) and URL_RE.fullmatch(url):
+            parts.append(f'<p><a href="{e(url)}" target="_blank" rel="noopener noreferrer">KAP bildirimi</a></p>')
+        parts.append('</details>')
+    return ''.join(parts)
+
+
 WINDOW_GUARD = (
     True  # panel --sample sets False: sample/data is not the nightly DB, so the 23:40-23:50 window does not apply
 )
@@ -99,7 +205,7 @@ def default_runner(question):
     from kap_triage.assistant.agent import TOOLS, build_graph, llm_route, load_context
 
     ctx = load_context()  # one short read-only DB read per question, so a new night's data is seen
-    return build_graph(llm_route, TOOLS, ctx).invoke({'question': question})
+    return build_graph(llm_route, TOOLS, ctx).invoke({'question': question, 'explain': True})
 
 
 def ask(question, runner=None, now=None, history=None):
@@ -118,6 +224,7 @@ def ask(question, runner=None, now=None, history=None):
             with LOCK:
                 out = (runner or default_runner)(question)
             rec.update(a=out.get('answer') or '', intent=out.get('intent'))
+            rec['explanations'] = answer_explanations(out)
         except Exception as ex:  # Ollama down, DB locked, ...: show the type, keep the page alive
             rec.update(
                 a=f'Cevap üretilemedi ({type(ex).__name__}). Ollama açık mı? Terminalde "ollama list" ile kontrol edin.',
@@ -171,6 +278,7 @@ def render_body(history):
         )
         out.append(
             f'<div class="msg a{" err" if r["error"] else ""}">{render_answer(r["a"])}'
+            f'{render_explanations(r.get("explanations") or [])}'
             f'<div class="muted">{meta}</div></div>'
         )
     out.append(

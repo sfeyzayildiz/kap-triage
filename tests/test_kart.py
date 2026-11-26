@@ -59,6 +59,38 @@ def test_second_reading_and_judge():
     assert analyze(TEXT, readings(other, other), lambda s: 'fact')['needs_review_reasons'] == ['amount_not_in_text']
 
 
+def test_card_profile_distinguishes_missing_and_observed_checks():
+    clean = analyze(TEXT, readings(CLEAN, CLEAN), lambda _: 'fact')
+    assert 'ikinci okuma tamamlandı' in clean['checks']['second_extraction']
+    assert 'kontrol edildi' in clean['checks']['judge']
+    assert 'çalıştırıldı' in clean['checks']['deterministic']
+    assert 'yapılmadı' in clean['checks']['provider']
+    incomplete = analyze(TEXT, readings(CLEAN, None), lambda _: None)
+    assert 'tamamlanamadı' in incomplete['checks']['second_extraction']
+    assert 'tamamlanamadı' in incomplete['checks']['judge']
+    failed = analyze(TEXT, readings(None), lambda _: 'fact')
+    assert 'çalıştırılmadı' in failed['checks']['deterministic']
+    body = render_card_html(clean, TEXT, 'https://www.kap.org.tr/tr/Bildirim/1')
+    assert 'Bu sonuca nasıl ulaştık?' in body and TEXT in body
+    assert 'Arama puanı bulunmuyor.' in body and 'Puan kaydı bulunmuyor.' in body
+
+
+def test_check_statuses_reports_both_judge_warnings_and_honest_provider():
+    from kap_triage.analysis.review import check_statuses
+
+    both = check_statuses(
+        {'amount': 4000000, 'needs_review_reasons': ['judge_error', 'amount_from_instruction']},
+        ran=True,
+        source_text=TEXT,
+        provider_record=True,
+    )
+    assert 'talimat olarak işaretlendi' in both['judge']
+    assert 'kontrolü tamamlanamadı' in both['judge']
+    assert both['judge'].index('talimat') < both['judge'].index('tamamlanamadı')
+    assert 'sonucu ayrıca kaydedilmedi' in both['provider']
+    assert 'geçti' not in both['provider'] and 'doğrulandı' not in both['provider']
+
+
 def test_card_is_escaped():
     evil = '<script>alert(1)</script> 5.000.000 TL bedelli <b>iş</b>'
     d = analyze(

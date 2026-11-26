@@ -15,6 +15,7 @@ import threading
 import time
 from datetime import date, datetime
 from kap_triage.settings import settings
+from kap_triage.web.chat import answer_explanations, in_collection_window, render_explanations
 
 NAMES_PATH = settings.path('company_names.txt')
 MAX_TEXT = 300
@@ -106,7 +107,7 @@ def default_runner(state):
     from kap_triage.assistant.agent import TOOLS, build_graph, llm_route, load_context
 
     ctx = load_context()
-    return build_graph(llm_route, TOOLS, ctx).invoke(state)
+    return build_graph(llm_route, TOOLS, ctx).invoke({**state, 'explain': True})
 
 
 def run(form, ctx, runner=None, now=None, chart=None):
@@ -119,8 +120,6 @@ def run(form, ctx, runner=None, now=None, chart=None):
         'error': False,
         'answer': '',
     }
-    from kap_triage.web.chat import in_collection_window
-
     if in_collection_window(now):
         rec.update(
             answer="Gece toplama penceresi (23:40-23:50): veritabanına dokunulmuyor. 23:50'den sonra tekrar deneyin.",
@@ -136,6 +135,7 @@ def run(form, ctx, runner=None, now=None, chart=None):
                 with LOCK:
                     out = (runner or default_runner)(state)
                 rec['answer'] = out.get('answer') or ''
+                rec['explanations'] = answer_explanations(out)
                 try:  # price chart for why_moved / brief (display only; a failure shows no chart)
                     if chart is None:
                         from kap_triage.web.charts import chart_for_state as chart
@@ -225,6 +225,7 @@ def render_body(symbols, names, last, nav, render_answer, kind=None):
         meta = f'{e(last["at"])} · {last["seconds"]:.1f} sn'.replace('.', ',')
         out.append(
             f'<div class="msg a{" err" if last["error"] else ""}" id="son">{render_answer(last["answer"])}'
+            f'{render_explanations(last.get("explanations") or [])}'
             f'<div class="muted">{meta}</div></div>'
         )
         out.append(last.get('chart') or '')

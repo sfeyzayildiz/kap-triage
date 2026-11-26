@@ -103,6 +103,8 @@ class State(TypedDict, total=False):
     date_filter: bool
     period: Optional[list]
     answer: str
+    explain: bool
+    explanations: list[dict]
     brief: dict
     steps: dict
 
@@ -418,7 +420,11 @@ def tool_search(state):
         return NO_INDEX
     period = state.get('period')
     day = state.get('day') if state.get('date_filter') and not period else None
-    hits = search_question(index, state['question'], symbol=state.get('symbol'), k=5, on_day=day, period=period)
+    sources = {} if state.get('explain') else None
+    source_options = {'sources': sources} if sources is not None else {}
+    hits = search_question(
+        index, state['question'], symbol=state.get('symbol'), k=5, on_day=day, period=period, **source_options
+    )
     from kap_triage.assistant.names import company_label
 
     head = f'# Arama: {state.get("query") or state["question"]}' + (
@@ -430,7 +436,7 @@ def tool_search(state):
         lines.append(
             f'{span} {"döneminde" if period else "tarihinde"} uygun bildirim bulunamadı; tüm tarihlerde arandı.'
         )
-        hits = search_question(index, state['question'], symbol=state.get('symbol'), k=5)
+        hits = search_question(index, state['question'], symbol=state.get('symbol'), k=5, **source_options)
     lines += [
         f'{i}. {h["published_at"][:10]} | {company_label(h["symbol"], short=True)} | {h["kap_url"]}'
         for i, h in enumerate(hits, 1)
@@ -440,7 +446,8 @@ def tool_search(state):
         'Sonuçlar anlam benzerliğine göre sıralandı. Bağımsız 20 soruluk testte doğru bildirim ilk 5 sonuçta 20/20, '
         'ilk sırada 17/20. KAP metnini okuyarak doğrulayın.'
     )
-    return '\n'.join(lines) + '\n'
+    answer = '\n'.join(lines) + '\n'
+    return {'answer': answer, 'explanations': search_profiles(hits, sources)} if sources is not None else answer
 
 
 NO_INDEX = (
@@ -459,6 +466,66 @@ ORIGIN_TR = {'domestic': 'yurt içi', 'foreign': 'yurt dışı', 'unknown': 'bel
 _CARDS = {}  # news_id -> extraction, this process only (a repeated question is instant)
 
 
+def search_profiles(hits, sources, live_card=None, importance=None, *, live_news_id=None):
+    """Attach display evidence from the returned hits and saved lists, without another inference."""
+    if not hits:
+        return []
+    from kap_triage.analysis.defence import source_sentence
+    from kap_triage.analysis.morning import load_saved, reason_text
+    from kap_triage.analysis.review import check_statuses, source_preview
+
+    card_id = (
+        str(live_news_id)
+        if live_news_id is not None
+        else (
+            str(live_card['news_id'])
+            if isinstance(live_card, dict) and live_card.get('news_id') is not None
+            else None
+        )
+    )
+    days, profiles = {}, []
+    for hit in hits:
+        nid = str(hit['news_id'])
+        day = str(hit.get('published_at', ''))[:10]
+        if day not in days:
+            try:
+                days[day] = {str(item['news_id']): item for item in load_saved(date.fromisoformat(day)) or []}
+            except (OSError, ValueError, KeyError, TypeError):
+                days[day] = {}
+        saved = days[day].get(nid) or {}
+        saved_imp = saved.get('importance') or {}
+        is_live = (nid == card_id) if card_id is not None else (not profiles)
+        live = live_card if is_live else None
+        data = live if live is not None else saved
+        live_importance = importance if is_live else None
+        imp = live_importance or saved_imp
+        financial_reasons = [reason_text(reason) for reason in imp.get('reasons') or ()]
+        verification = {**saved_imp, **saved} if live is None else live
+        raw = sources.get(nid)
+        evidence = data.get('source_sentence')
+        if 'source_sentence' not in data and raw and data.get('amount') is not None:
+            try:
+                evidence = source_sentence(raw, data['amount'])[0]
+            except (TypeError, ValueError):
+                pass
+        profiles.append(
+            {
+                **hit,
+                'source_preview': data.get('source_preview') or source_preview(raw),
+                'evidence': evidence,
+                'importance': imp,
+                'importance_reasons': financial_reasons,
+                'importance_saved': bool(imp) and not live_importance,
+                'checks': verification.get('checks') or check_statuses(verification),
+                'verification_origin': 'Bildirim kartı' if live is not None else 'Sabah listesi' if saved else None,
+                'needs_review': verification.get('needs_review'),
+                'reasons': verification.get('needs_review_reasons') or [],
+                'saved_flagged': saved_imp.get('needs_review', saved.get('needs_review', False)),
+            }
+        )
+    return profiles
+
+
 def extract_card(news_id):
     """Production extraction of one disclosure (pipeline.analyze: v3 + code checks + layered defence)."""
     if news_id not in _CARDS:
@@ -469,11 +536,15 @@ def extract_card(news_id):
             return None
         text = rows[0][4]
         matriks, judge = defence_context([news_id])
-        data = analyze(text, matriks=matriks.get(str(news_id)))
+        provider = matriks.get(str(news_id))
+        data = analyze(text, matriks=provider)
         data = judge_pass([data], [text], judge)[0]
         from kap_triage.analysis.defence import source_sentence
+        from kap_triage.analysis.review import check_statuses, source_preview
 
         data['source_sentence'] = source_sentence(text, data.get('amount'))[0]  # verbatim, display only
+        data['source_preview'] = source_preview(text)
+        data['checks'] = check_statuses(data, ran=True, source_text=text, provider_record=bool(provider))
         _CARDS[news_id] = data
     return _CARDS[news_id]
 
@@ -516,18 +587,28 @@ def card_lines(hit, data):
     return lines
 
 
-def detail_answer(question, symbol=None, search=None, extract=None, card=None, on_day=None, period=None):
+def detail_answer(
+    question, symbol=None, search=None, extract=None, card=None, on_day=None, period=None, *, sources=None
+):
     """Top hit of the measured search (ticker-filtered) as a card, the other hits as links."""
     card = CARD if card is None else card
+    broadened = False
     if search is None:
         from kap_triage.assistant.search import load_index, search_question
 
         index = load_index()
         if index is None:
             return {'hits': [], 'data': None, 'text': NO_INDEX}
-        search = lambda q, sym: search_question(index, q, symbol=sym, k=5, on_day=on_day, period=period) or (
-            search_question(index, q, symbol=sym, k=5) if (on_day or period) else []
-        )
+        source_options = {'sources': sources} if sources is not None else {}
+
+        def search(q, sym):
+            nonlocal broadened
+            matches = search_question(index, q, symbol=sym, k=5, on_day=on_day, period=period, **source_options)
+            if not matches and (on_day or period):
+                broadened = True
+                return search_question(index, q, symbol=sym, k=5, **source_options)
+            return matches
+
     hits = search(question, symbol)
     if not hits:
         return {'hits': [], 'data': None, 'text': 'Bu soruya uygun bildirim bulunamadı.\n'}
@@ -537,6 +618,8 @@ def detail_answer(question, symbol=None, search=None, extract=None, card=None, o
         if card
         else [f'# Arama: {question}', f'1. {hits[0]["published_at"][:10]} | {hits[0]["symbol"]} | {hits[0]["kap_url"]}']
     )
+    if broadened and sources is not None:
+        lines.insert(1, 'Seçilen tarihlerde sonuç bulunamadı; arama tüm tarihlere genişletildi.')
     rest = hits[1:]
     if rest:
         lines += ['', ('Başka bildirim olabilir:' if card else '')]
@@ -562,7 +645,15 @@ def detail_answer(question, symbol=None, search=None, extract=None, card=None, o
 def tool_detail(state):
     period = state.get('period')
     day = state.get('day') if state.get('date_filter') and not period else None
-    return detail_answer(state['question'], state.get('symbol'), on_day=day, period=period)['text']
+    sources = {} if state.get('explain') else None
+    result = detail_answer(state['question'], state.get('symbol'), on_day=day, period=period, sources=sources)
+    if sources is None:
+        return result['text']
+    live_news_id = result['hits'][0]['news_id'] if result['hits'] else None
+    return {
+        'answer': result['text'],
+        'explanations': search_profiles(result['hits'], sources, result['data'], live_news_id=live_news_id),
+    }
 
 
 def tool_help(state):
@@ -727,10 +818,32 @@ def compose_brief(symbol, brief):
 
 
 def step_compose(state):
-    return {
-        'answer': (state['note'] + '\n\n' if state.get('note') else '')
-        + compose_brief(state['symbol'], state.get('brief') or {})
-    }
+    brief = state.get('brief') or {}
+    result = {'answer': (state['note'] + '\n\n' if state.get('note') else '') + compose_brief(state['symbol'], brief)}
+    if state.get('explain'):
+        from kap_triage.analysis.pipeline import load_rows
+
+        latest = brief.get('latest') or {}
+        similar = brief.get('similar') or []
+        hits = (
+            [{'search_rank': rank, **hit} for rank, hit in enumerate(similar, 1)] if isinstance(similar, list) else []
+        )
+        sources = {}
+        if hits:
+            try:
+                sources = {str(row[0]): row[4] for row in load_rows(None, [h['news_id'] for h in hits])}
+            except duckdb.Error:
+                pass
+        result['explanations'] = search_profiles(hits, sources)
+        if latest.get('hit'):
+            result['explanations'][:0] = search_profiles(
+                [latest['hit']],
+                {},
+                latest.get('data'),
+                latest.get('importance'),
+                live_news_id=latest['hit']['news_id'],
+            )
+    return result
 
 
 BRIEF_STEPS = (
@@ -762,10 +875,11 @@ def build_graph(router, tools, ctx, steps=BRIEF_STEPS):
 
     def tool_node(name):
         def run(state):
-            answer = tools[name](state)
+            result = tools[name](state)
+            update = result if isinstance(result, dict) else {'answer': result}
             if state.get('note'):
-                answer = state['note'] + '\n\n' + answer
-            return {'answer': answer}
+                return {**update, 'answer': state['note'] + '\n\n' + update['answer']}
+            return update
 
         return run
 
