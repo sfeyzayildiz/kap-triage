@@ -40,14 +40,17 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # the API docs p
 
 def theme(request):
     t = request.cookies.get('theme')
-    return t if t in panel.THEMES else 'auto'
+    return t if t in panel.THEMES else None
 
 
 def send(request, code, body, ctype=HTML, location=None, cookie=None):
     """One response: the chosen theme on <html> (HTML pages only), the CSP header, an optional redirect and cookie."""
     t = theme(request)
-    if t != 'auto' and ctype == HTML:
-        body = body.replace('<html lang="tr">', f'<html lang="tr" data-theme="{t}">', 1)
+    if ctype == HTML:
+        if t:
+            body = body.replace('<html lang="tr">', f'<html lang="tr" data-theme="{t}">', 1)
+        label = panel.THEME_LABELS.get(t, panel.THEME_LABELS['light'])
+        body = body.replace('>Tema: Açık</a>', f'>Tema: {label}</a>', 1)
     headers = {'Content-Type': ctype, 'Content-Security-Policy': CSP}
     if location:
         headers['Location'] = location
@@ -203,14 +206,14 @@ def day_page(request: Request, day: str):
 @app.get('/tema')
 def switch_theme(request: Request):
     # theme switch without JavaScript: the next theme in a cookie, back to the same page
-    nxt = panel.THEMES[(panel.THEMES.index(theme(request)) + 1) % len(panel.THEMES)]
-    age = 0 if nxt == 'auto' else 31536000
+    current = theme(request) or 'auto'  # first click from the default light theme selects dark
+    nxt = panel.THEMES[(panel.THEMES.index(current) + 1) % len(panel.THEMES)]
     return send(
         request,
         303,
         '',
         location=panel.theme_back(request.headers.get('referer')),
-        cookie=f'theme={nxt}; Path=/; Max-Age={age}; SameSite=Strict',
+        cookie=f'theme={nxt}; Path=/; Max-Age=31536000; SameSite=Strict',
     )
 
 

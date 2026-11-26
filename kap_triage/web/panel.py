@@ -191,39 +191,48 @@ def kap_link(url):
     )
 
 
-# dark tokens: used by the system setting (unless the analyst chose light) and by the theme switch (/tema, a cookie)
+# Dark tokens are shared by the explicit dark theme and the opt-in system theme.
 DARK = (
-    '--bg:#0c121c;--surface:#141d2b;--ink:#e6ebf2;--muted:#9aa5b5;--line:#26324a;--brand:#08111f;--accent:#2dd4bf;'
-    '--amber:#f59e0b;--red:#f87171;--green:#4ade80;--tint-red:#2a1719;--tint-green:#13261b;--q:#1a2a42;'
-    '--shadow:0 2px 10px rgba(0,0,0,.35);color-scheme:dark'
+    '--bg:#14171a;--surface:#1d2227;--ink:#f0f3f5;--muted:#b5bfc9;--line:#424c56;'
+    '--accent:#adc7dc;--on-accent:#141b22;--q:#283845;'
+    '--amber:#f0bc82;--red:#ffa7a3;--green:#91d2b4;--tint-red:#302527;--tint-green:#23312c;'
+    '--shadow:0 2px 8px #0004;color-scheme:dark'
 )
 THEMES = ('auto', 'dark', 'light')  # the switch cycles in this order
+THEME_LABELS = {'light': 'Açık', 'dark': 'Koyu', 'auto': 'Sistem'}
 CSS = (
-    """:root{--bg:#f3f5f8;--surface:#fff;--ink:#14213d;--muted:#5b6474;--line:#dde2ea;--brand:#0b1f3a;
---accent:#0f766e;--amber:#b45309;--red:#b91c1c;--green:#15803d;--tint-red:#fdf1f1;--tint-green:#eef8f1;--q:#e8f0fb;
---shadow:0 2px 8px rgba(11,31,58,.08)}
-@media (prefers-color-scheme: dark){:root:not([data-theme=light]){"""
+    """:root{--bg:#f4f6f7;--surface:#fff;--ink:#191e23;--muted:#4e5a65;--line:#cdd5dc;
+--accent:#375771;--on-accent:#fff;--q:#e8eff4;
+--amber:#824610;--red:#a13a3a;--green:#25644e;--tint-red:#fbefee;--tint-green:#eaf5ef;
+--shadow:0 2px 8px #1727350d;color-scheme:light}
+@media (prefers-color-scheme: dark){:root[data-theme=auto]{"""
     + DARK
     + """}}
 :root[data-theme=dark]{"""
     + DARK
     + """}
-:root[data-theme=light]{color-scheme:light}
-nav a.theme{font-size:1.1rem;margin-left:4px}
 *{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);
-color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.45}
-header.top{position:sticky;top:0;z-index:20;background:var(--brand);border-bottom:3px solid var(--accent);padding:10px 16px}
-.topin{max-width:980px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px}
-.brand{color:#fff;font-weight:700;letter-spacing:.02em}.brand span{color:var(--accent);margin-right:6px}
-.brand small{color:#9fb0c6;font-weight:400;margin-left:8px}
-nav a{color:#d3dce8;text-decoration:none;margin-right:16px;font-size:.95rem}nav a:hover{color:#fff;text-decoration:underline}
-main{max-width:980px;margin:0 auto;padding:18px 16px 40px}
-h1{font-size:1.35rem;margin:6px 0 10px}
-h2{font-size:.95rem;letter-spacing:.01em;color:var(--muted);margin:28px 0 8px;
-padding-left:8px;border-left:3px solid var(--accent)}
-a{color:var(--accent)}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:10px 0}
-.card,.review{scroll-margin-top:64px}
+color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.55;overflow-wrap:anywhere}
+header.top{position:relative;z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
+.topin,main{max-width:1120px;margin:0 auto;padding-inline:clamp(16px,4vw,36px)}
+.masthead{min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+border-bottom:1px solid var(--line)}
+.brand{color:var(--ink);font-size:1.25rem;font-weight:750;text-decoration:none}.brand span{color:var(--accent)}
+.theme{padding:6px 10px;border:1px solid var(--line);border-radius:6px;font-size:.89rem;text-decoration:none}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;padding:6px 0}
+nav a,nav summary{display:block;color:var(--ink);text-decoration:none;font-size:.93rem;
+font-weight:600;padding:9px 10px;border-radius:6px}
+nav a:hover,nav summary:hover,.theme:hover{background:var(--q);color:var(--accent)}
+summary{cursor:pointer}nav summary{display:list-item}
+.tools{position:relative}.tool-links{position:absolute;top:100%;left:0;min-width:11rem;padding:4px;
+background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}
+main{padding-block:clamp(20px,4vw,40px) 48px}
+h1{font-size:clamp(1.75rem,4vw,2.625rem);line-height:1.15;margin:0 0 12px}
+h2{font-size:clamp(1.15rem,2.3vw,1.45rem);line-height:1.3;margin:28px 0 10px}
+a{color:var(--accent);text-underline-offset:.18em}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:10px 0}
+.card,.review,#son{scroll-margin-top:16px}
 main>.card.high:first-child{padding:6px 12px;margin:0 0 10px;font-size:.84rem;line-height:1.38}
 .card[id^=c]>div:not([class]):has(+.src),.card[id^=c]>div:not([class]):has(+div:not([class])){font-weight:600;margin-top:4px}
 .flag{border-left:4px solid var(--red)}.high{border-left:4px solid var(--amber)}
@@ -239,7 +248,10 @@ color:var(--muted);margin-left:6px}.badge.high{color:var(--amber);border-color:v
 .review button[value=confirm]:hover{background:var(--tint-green)}
 .review button[value=reject]{color:var(--red);border-color:var(--red)}
 .review button[value=reject]:hover{background:var(--tint-red)}
-button{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 12px;margin-right:6px;cursor:pointer}
+button,.action{font:inherit;background:var(--accent);color:var(--on-accent);border:0;border-radius:6px;
+padding:8px 12px;cursor:pointer}
+button{margin-right:6px}.action{display:inline-block;font-weight:600;text-decoration:none}
+.action:hover{text-decoration:underline}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 input[type=text]{width:60%}
 .choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-top:12px}
@@ -252,18 +264,22 @@ form.guided{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;background:
 border-radius:8px;padding:14px}
 form.guided label{display:flex;flex-direction:column;font-size:.85rem;color:var(--muted);gap:4px}
 form.guided .wide{grid-column:1/-1}form.guided input[type=text]{width:100%}form.guided button{justify-self:start}
-@media (max-width:760px){.review form{flex-wrap:wrap}.review form input[type=text]{flex:1 1 100%}}
-@media (max-width:640px){form.guided{grid-template-columns:1fr}input[type=text]{width:100%}}"""
+@media (max-width:760px){.review form{flex-wrap:wrap}.review form input[type=text]{flex:1 1 100%}
+.tools[open]{flex-basis:100%}.tool-links{position:static}}
+@media (max-width:640px){form.guided{grid-template-columns:1fr}input[type=text]{width:100%}
+.masthead{min-height:52px}nav{gap:0 2px}nav a,nav summary{padding:7px 8px}}"""
     + chat.CSS
     + reliability.CSS
     + """
 .tile{border-top:3px solid var(--accent);box-shadow:var(--shadow)}
-.tile b{font-size:1.85rem;font-variant-numeric:tabular-nums;line-height:1.15}"""
+.tile b{font-size:clamp(1.85rem,4vw,2.5rem);line-height:1.15}
+.tiles{grid-template-columns:repeat(auto-fit,minmax(min(100%, 155px),1fr))}
+table.t th{overflow-wrap:normal}"""
 )
 
 
 def page(title, body, extra_css=''):
-    """extra_css: styles only one page needs (the overview charts), so the other pages stay byte-identical."""
+    """Render the shared frame with optional page-specific styles."""
     return (
         f'<!doctype html><html lang="tr"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title>'
@@ -570,15 +586,20 @@ def render_week(start, view, sectors, urls):
 
 # --- overview (/genel) and review history (/kontroller): saved lists + review log only, no DB, no model ---
 CHART_DAYS = 30
-OVERVIEW_CSS = """.ov{margin:6px 0 4px}.ov figcaption{margin-bottom:6px}
-.cols{display:flex;align-items:flex-end;gap:2px;height:150px;border-bottom:1px solid var(--line)}
+OVERVIEW_CSS = """.overview-lead{margin:0 0 24px;max-width:65ch}
+.analysis-notes{margin-top:28px;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.analysis-notes summary{font-weight:700;color:var(--accent)}
+.ov{margin:10px 0 6px;padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.ov figcaption{margin-bottom:8px}
+.cols{display:flex;align-items:flex-end;gap:2px;height:clamp(150px,20vw,220px);border-bottom:1px solid var(--line)}
 .col{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
 .col:hover .stack,.col:focus-visible .stack{outline:2px solid var(--accent);outline-offset:1px}
 .stack{width:100%;max-width:24px;display:flex;flex-direction:column-reverse;gap:2px;border-radius:4px 4px 0 0;overflow:hidden}
 .seg{display:block;min-height:3px}.seg.flag{background:var(--red)}.seg.look{background:var(--amber)}
 .seg.other{background:var(--muted);opacity:.5}
-.xlab{display:flex;gap:2px;font-size:.72rem;color:var(--muted);margin-top:3px}
+.xlab{display:flex;gap:2px;font-size:.8rem;color:var(--muted);margin-top:5px}
 .xlab span{flex:1 1 0;min-width:0;text-align:center;white-space:nowrap}
+.xlab span:first-child{text-align:left}.xlab span:last-child{text-align:right}
 .keys{margin:8px 0 2px}.key{display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:.85rem;color:var(--muted)}
 .key i{display:inline-block;width:10px;height:10px;border-radius:2px;min-height:0}
 .key i.hit{background:var(--accent)}.key i.miss{background:var(--muted);opacity:.5}
@@ -586,8 +607,9 @@ OVERVIEW_CSS = """.ov{margin:6px 0 4px}.ov figcaption{margin-bottom:6px}
 .hbar{display:flex;gap:2px;height:14px}.hbar span{display:block;height:100%}.hbar span:last-child{border-radius:0 4px 4px 0}
 .hbar .hit{background:var(--accent)}.hbar .miss{background:var(--muted);opacity:.5}
 .hv{font-size:.85rem;color:var(--muted);white-space:nowrap}
-.scroll{overflow-x:auto}table.t th.n,table.t td.n{text-align:right}
-@media (max-width:640px){.hr{grid-template-columns:1fr auto}.hr .hv{order:2}.hr .hbar{order:3;grid-column:1/-1}}"""
+.scroll{overflow-x:auto}.scroll table.t td:first-child{white-space:nowrap}table.t th.n,table.t td.n{text-align:right}
+@media (max-width:640px){.hr{grid-template-columns:1fr auto}.hr .hv{order:2}.hr .hbar{order:3;grid-column:1/-1}}
+@media (max-width:480px){.xlab:has(span:nth-child(12)){justify-content:space-between}.xlab:has(span:nth-child(12)) span{flex:0 0 auto}.xlab:has(span:nth-child(12)) span:not(:first-child,:last-child){display:none}}"""
 # watchlist layer on the overview (only when the watchlist is shown): inline remove buttons, the add box
 OV_WATCH_CSS = (
     'form.watch.inline{display:inline;margin:0 0 0 6px}'
@@ -764,15 +786,36 @@ def days_table(stats):
 
 
 def render_overview(stats, last_items, reviews, rows, rstats, watch=None, watch_broken=False, query=''):
-    """One scrolling page in layers; every layer links to its detail page.
-    watch: the watchlist (None = the layer is not shown, the page stays as before); it comes first, unnumbered."""
+    """Lead with the latest saved list and keep the measurement details available on demand."""
     days = sorted(stats, reverse=True)
     body = [
         chat.NAV,
         '<h1>Genel bakış</h1>',
-        '<p class="muted">Yeni iş ilişkisi bildirimleri gece okunur, sabah önem sırasıyla listelenir; şüpheli çıkarımlar '
-        '"kontrol et" ile analiste gider. Bu sayfa özet; her bölümün ayrıntısı kendi sayfasında.</p>',
+        '<p class="muted overview-lead">Yeni iş ilişkisi bildirimlerini önem sırasıyla inceleyin ve '
+        'analist kontrolü bekleyen çıkarımları görün.</p>',
     ]
+    if not days:
+        body.append('<p>Kayıtlı sabah listesi yok.</p>')
+    else:
+        last = days[0]
+        c = stats[last]
+        tiles = ''.join(
+            f'<div class="tile"><b>{v}</b><span>{e(k)}</span></div>'
+            for v, k in (
+                (c['n'], 'Bildirim'),
+                (c['look'], 'Önce bak'),
+                (c['flagged'], 'Kontrol için işaretlenen'),
+                (f'{c["done"]}/{c["flagged"]}', 'Kontrol edilen'),
+            )
+        )
+        body += [
+            f'<h2>Son sabah listesi · <a href="/day/{e(last)}">{e(tr_day(last))}</a></h2><div class="tiles">{tiles}</div>',
+            '<h2>Öncelikli bildirimler</h2>'
+            + (
+                look_first_box(last_items, reviews, base=f'/day/{last}')
+                or '<p class="muted">Son listede önce bakılacak bildirim yok.</p>'
+            ),
+        ]
     watch_on = watch is not None or watch_broken
     if watch_on:
         body.append('<h2>Takip ettiklerin</h2>')
@@ -788,7 +831,6 @@ def render_overview(stats, last_items, reviews, rows, rstats, watch=None, watch_
             wset = set(watch)
             hits = [i for i in last_items if i['symbol'] in wset]
             if hits and days:
-                last = days[0]
                 hrows = ''.join(
                     f'<li><a href="/day/{e(last)}#c{e(i["news_id"])}"><b>{e(company_label(i["symbol"], short=True))}</b></a> '
                     f'<span class="muted">{e(i["symbol"])} · {e(LEVEL_TR.get(i["importance"]["level"], i["importance"]["level"]))}</span></li>'
@@ -818,43 +860,27 @@ def render_overview(stats, last_items, reviews, rows, rstats, watch=None, watch_
                 '<input type="hidden" name="back" value="/genel">'
                 '<button>Takibe al</button></form>'
             )
-    if not days:
-        body.append('<p>Kayıtlı sabah listesi yok.</p>')
-    else:
-        last = days[0]
-        c = stats[last]
+    if days:
         recent = sorted(stats)[-CHART_DAYS:]
-        tiles = ''.join(
-            f'<div class="tile"><b>{v}</b><span>{e(k)}</span></div>'
-            for v, k in (
-                (c['n'], 'bildirim'),
-                (c['look'], 'önce bak'),
-                (c['flagged'], 'kontrol et'),
-                (f'{c["done"]}/{c["flagged"]}', 'kontrol edilen'),
-            )
-        )
         body += [
-            f'<h2>1. Son liste: <a href="/day/{e(last)}">{e(tr_day(last))}</a></h2><div class="tiles">{tiles}</div>',
+            '<h2>Son günler</h2>',
             f'<p class="muted">Son {len(recent)} listede {sum(stats[d]["n"] for d in recent)} bildirim; '
             f'{sum(stats[d]["flagged"] for d in recent)} tanesi "kontrol et" ile analiste gönderildi.</p>',
-            '<h2>2. Son günler</h2>' + column_chart(stats),
-            f'<h2>3. Önce bak ({e(tr_day(last))})</h2>'
-            + (
-                look_first_box(last_items, reviews, base=f'/day/{last}')
-                or '<p class="muted">Son listede önce bakılacak bildirim yok.</p>'
-            ),
+            column_chart(stats),
+            '<h2>Bütün günler</h2>' + days_table(stats),
         ]
     body += [
-        '<h2>4. Kontrol kararları</h2>'
+        '<details class="analysis-notes"><summary>Analizin Arkasında — Meraklısına</summary>',
+        '<p>Bildirimler gece işlenir ve sabah önem sırasına göre sunulur. Kontrol için işaretlenen çıkarımları '
+        'analist KAP metniyle karşılaştırır.</p>',
+        '<h2>Kontrol kararları</h2>'
         + review_summary(rows)
         + flag_chart(rstats)
         + '<p><a href="/kontroller">Bütün kararlar →</a></p>',
-        '<h2>5. Ölçülmüş güvenilirlik</h2>'
+        '<h2>Ölçülmüş güvenilirlik</h2>'
         + f'<div class="tiles">{reliability.tiles_html(3)}</div>'
-        + '<p><a href="/guvenilirlik">Bütün sonuçlar ve grafikler →</a></p>',
+        + '<p><a href="/guvenilirlik">Bütün sonuçlar ve grafikler →</a></p></details>',
     ]
-    if days:
-        body.append('<h2>6. Bütün günler</h2>' + days_table(stats))
     return page('Genel bakış', ''.join(body), OVERVIEW_CSS + (OV_WATCH_CSS if watch_on else ''))
 
 

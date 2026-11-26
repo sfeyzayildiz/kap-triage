@@ -47,12 +47,14 @@ LOCK = threading.Lock()  # one question at a time: Ollama runs one model call at
 
 e = lambda x: html.escape('' if x is None else str(x))
 
-CSS = """.msg{border-radius:10px;padding:10px 14px;margin:10px 0;max-width:85%}
+CSS = """.chat-intro{margin-bottom:24px}.chat-intro p{max-width:65ch}
+.msg{border-radius:8px;padding:12px 16px;margin:12px 0;max-width:85%}
 .q{background:var(--q);margin-left:auto}.a{background:var(--surface);border:1px solid var(--line)}
 .ah{font-weight:600;margin-bottom:4px}.a div{margin:2px 0}.err{border-left:4px solid var(--red)}
-.ask textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px}
-.ex{display:inline-block;margin:4px 6px 4px 0}.ex button{border-radius:14px;padding:4px 12px;background:transparent;
-color:var(--accent);border:1px solid var(--accent)}"""
+.ask textarea{display:block;width:100%;padding:12px;margin-bottom:8px;resize:vertical}
+.ex{display:inline-block;margin:4px 6px 4px 0}.ex button{padding:6px 12px;background:var(--surface);
+color:var(--accent);border:1px solid var(--line);text-align:left}.ex button:hover{border-color:var(--accent)}
+@media (max-width:640px){.msg{max-width:100%}.msg.q{max-width:90%}}"""
 
 
 def linkify(line):
@@ -129,20 +131,26 @@ def ask(question, runner=None, now=None, history=None):
 
 LINKS = (
     ('/genel', 'Genel bakış'),
-    ('/', 'Sohbet'),
-    ('/form', 'Rehberli sorgu'),
     ('/days', 'Sabah listeleri'),
+    ('/themes', 'Haftalık temalar'),
+    ('/', 'Araştırma asistanı'),
+)
+TOOLS = (
+    ('/form', 'Rehberli sorgu'),
+    ('/kart', 'Bildirim kartı'),
     ('/kontroller', 'Kontrol geçmişi'),
     ('/onay', 'E-posta onayı'),
-    ('/themes', 'Haftalık temalar'),
-    ('/kart', 'KAP kartı'),
     ('/guvenilirlik', 'Güvenilirlik'),
 )
 HEADER = (
-    '<header class="top"><div class="topin"><div class="brand"><span>KAP</span>Bildirim Önceliklendirme Asistanı'
-    '<small>yeni iş ilişkisi · yerel modeller</small></div><nav>'
+    '<header class="top"><div class="topin"><div class="masthead">'
+    '<a class="brand" href="/genel">KAP <span>Triage</span></a>'
+    '<a class="theme" href="/tema" title="Açık, koyu ve sistem temaları arasında geçiş">Tema: Açık</a></div>'
+    '<nav aria-label="Ana menü">'
     + ''.join(f'<a href="{u}">{t}</a>' for u, t in LINKS)
-    + '<a class="theme" href="/tema" title="Tema: sistem → koyu → açık" aria-label="Temayı değiştir">◐</a>'
+    + '<details class="tools"><summary>Diğer araçlar</summary><div class="tool-links">'
+    + ''.join(f'<a href="{u}">{t}</a>' for u, t in TOOLS)
+    + '</div></details>'
     '</nav></div></header>'
 )
 NAV = ''  # the navigation lives in HEADER (panel.page); kept so callers stay unchanged
@@ -151,9 +159,9 @@ NAV = ''  # the navigation lives in HEADER (panel.page); kept so callers stay un
 def render_body(history):
     out = [
         NAV,
-        '<h1>Asistana sorun</h1>',
-        '<p class="muted">Yeni iş ilişkisi bildirimleri hakkında sorun. Rakamlar ve KAP linkleri doğrudan bildirim '
-        'verisinden gelir; veriler bu bilgisayardan çıkmaz.</p>',
+        '<section class="chat-intro"><h1>Araştırma asistanı</h1>',
+        '<p>Şirketlerin yeni iş ilişkilerini, sözleşme tutarlarını ve ilgili KAP bildirimlerini sorgulayın.</p>',
+        '<a class="action" href="/genel">Son bildirimleri inceleyin →</a></section>',
     ]
     for i, r in enumerate(history):
         anchor = ' id="son"' if i == len(history) - 1 else ''
@@ -168,7 +176,7 @@ def render_body(history):
     out.append(
         '<form class="ask" method="post" action="/chat">'
         f'<textarea name="q" rows="2" maxlength="{MAX_QUESTION}" required '
-        'placeholder="Sorunuzu yazın, ör. Bugün neye bakmalıyım?"></textarea>'
+        'aria-label="Sorunuz" placeholder="Sorunuzu yazın, ör. Bugün neye bakmalıyım?"></textarea>'
         '<button>Sor</button> <span class="muted">Cevap birkaç saniye sürer; ilk arama modelleri yüklediği için daha uzun.</span>'
         '</form>'
     )

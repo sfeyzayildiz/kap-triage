@@ -187,8 +187,11 @@ def test_panel():
     )
     assert (
         ':root[data-theme=dark]{' in CSS
-        and ':root:not([data-theme=light])' in CSS
+        and 'color-scheme:light' in CSS
+        and '@media (prefers-color-scheme: dark){:root[data-theme=auto]{' in CSS
+        and 'table.t th{overflow-wrap:normal}' in CSS
         and 'href="/tema"' in render_index([])
+        and '>Tema: Açık</a>' in render_index([])
     )
     # source sentence: verbatim, escaped, amount marked; missing -> stated, never invented; not read -> nothing
     src = source_html(('<b>X</b> ile 12.500.000 TL bedelli sözleşme.', [(13, 23)]))
@@ -284,15 +287,21 @@ def test_panel():
     )
     assert 'Henüz kontrol kararı yok' in render_reviews([], {})
     ov = render_overview(dstats, items, {}, rows, rs)
-    assert (
-        all(f'<h2>{n}.' in ov for n in range(1, 7))
-        and 'href="/day/2026-11-10"' in ov
-        and 'href="/day/2026-11-10#c1"' in ov
+    headings = (
+        '<h2>Son sabah listesi',
+        '<h2>Öncelikli bildirimler</h2>',
+        '<h2>Son günler</h2>',
+        '<h2>Bütün günler</h2>',
+        '<summary>Analizin Arkasında — Meraklısına</summary>',
+        '<h2>Kontrol kararları</h2>',
+        '<h2>Ölçülmüş güvenilirlik</h2>',
     )
+    positions = [ov.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+    assert 'href="/day/2026-11-10"' in ov and 'href="/day/2026-11-10#c1"' in ov
     assert 'href="/kontroller"' in ov and 'href="/guvenilirlik"' in ov and ov.count('<div class="tile">') == 7
-    assert 'Kayıtlı sabah listesi yok' in render_overview({}, [], {}, [], {}) and '<h2>6.' not in render_overview(
-        {}, [], {}, [], {}
-    )
+    empty = render_overview({}, [], {}, [], {})
+    assert 'Kayıtlı sabah listesi yok' in empty and '<h2>Bütün günler</h2>' not in empty
     assert (
         '.cols{' not in render_index([]) and not reads_db('/genel') and not reads_db('/kontroller')
     )  # other pages: no chart CSS

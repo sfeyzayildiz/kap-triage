@@ -51,16 +51,15 @@ def test_bad_form_requests():
 
 
 def test_theme_cookie():
-    # /tema cycles auto -> dark -> light; the page then carries data-theme on <html>
-    r = client.get('/tema', headers={'Referer': f'{LOCAL}/days'}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers['location'] == '/days' and 'theme=dark' in r.headers['set-cookie']
-    assert (
-        '<html lang="tr" data-theme="dark">'
-        in TestClient(app_module.app, base_url=LOCAL, cookies={'theme': 'dark'}).get('/days').text
-    )
-    assert (
-        '<html lang="tr">' in TestClient(app_module.app, base_url=LOCAL).get('/days').text
-    )  # a client without the cookie
+    with TestClient(app_module.app, base_url=LOCAL) as browser:
+        initial = browser.get('/days').text
+        assert '<html lang="tr">' in initial and '>Tema: Açık</a>' in initial
+        for mode, label in (('dark', 'Koyu'), ('light', 'Açık'), ('auto', 'Sistem'), ('dark', 'Koyu')):
+            r = browser.get('/tema', headers={'Referer': f'{LOCAL}/days'}, follow_redirects=False)
+            assert r.status_code == 303 and r.headers['location'] == '/days'
+            assert f'theme={mode};' in r.headers['set-cookie'] and 'SameSite=Strict' in r.headers['set-cookie']
+            page_text = browser.get('/days').text
+            assert f'<html lang="tr" data-theme="{mode}">' in page_text and f'>Tema: {label}</a>' in page_text
 
 
 def test_json_api_on_empty_data(monkeypatch):
