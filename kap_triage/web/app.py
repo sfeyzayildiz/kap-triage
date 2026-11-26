@@ -264,7 +264,7 @@ def switch_theme(request: Request):
 
 @app.get('/guvenilirlik')
 def reliability_page(request: Request):
-    return page(request, 200, 'Güvenilirlik', reliability.render_body(chat.NAV))
+    return page(request, 200, 'Analizin Arkasında — Meraklısına', reliability.render_body(chat.NAV))
 
 
 @app.get('/form')

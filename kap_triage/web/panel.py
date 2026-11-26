@@ -1598,7 +1598,7 @@ def render_overview(
         '<h2>Ölçülmüş güvenilirlik</h2>'
         + f'<div class="tiles">{reliability.tiles_html(3)}</div>'
         + no_llm_comparison_html()
-        + '<p><a href="/guvenilirlik">Bütün sonuçlar ve grafikler →</a></p></details>',
+        + '<p><a href="/guvenilirlik">Tam araştırma raporu: Analizin Arkasında →</a></p></details>',
         '</div>',
     ]
     return page('Finansal genel bakış', ''.join(body), OVERVIEW_CSS + (OV_WATCH_CSS if watch_on else ''))
