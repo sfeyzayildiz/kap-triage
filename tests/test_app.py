@@ -147,3 +147,85 @@ def test_theme_only_on_html_pages():
     body = '{"text":"<html lang=\\"tr\\">"}'
     assert app_module.send(request, 200, body, ctype=app_module.JSON).body.decode() == body
     assert b'data-theme="dark"' in app_module.send(request, 200, '<html lang="tr">').body
+
+
+def test_overview_filters_theme_and_night_window(clean_data_dir, monkeypatch):
+    import json
+    from pathlib import Path
+    import kap_triage.web.charts as charts
+    import kap_triage.web.panel as panel
+
+    items = [
+        {
+            'news_id': '201',
+            'symbol': 'SVN1',
+            'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-201',
+            'published_at': '2026-11-02 09:12:00',
+            'amount': 38500000.0,
+            'currency': 'USD',
+            'event_type': 'contract',
+            'is_revision': False,
+            'importance': {
+                'score': 5,
+                'level': 'high',
+                'kind': 'new',
+                'amount_try': 1620850000.0,
+                'needs_review': False,
+                'needs_review_reasons': [],
+                'reasons': [{'code': 'size_vs_revenue', 'ratio': 0.1801, 'source': 'own', 'points': 3}],
+            },
+            'reaction': {'status': 'ok', 't0': '2026-11-02', 'ar0': 0.085, 'z0': 3.5},
+        },
+        {
+            'news_id': '202',
+            'symbol': 'BLS2',
+            'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-202',
+            'published_at': '2026-11-02 10:00:00',
+            'amount': 7800000.0,
+            'currency': 'TRY',
+            'event_type': 'contract',
+            'is_revision': False,
+            'importance': {
+                'score': 1,
+                'level': 'low',
+                'kind': 'new',
+                'amount_try': 7800000.0,
+                'needs_review': True,
+                'needs_review_reasons': ['currency_unclear'],
+                'reasons': [],
+            },
+            'reaction': {'status': 'no_symbol_bars'},
+        },
+    ]
+    Path(clean_data_dir, 'morning_2026-11-02.jsonl').write_text(
+        '\n'.join(json.dumps(i, ensure_ascii=False) for i in items) + '\n', encoding='utf-8'
+    )
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: False)
+
+    # Filtered /genel shows 1 / 2 bildirim and preserves strict CSP
+    r = client.get('/genel?gun=2026-11-02&onem=high&sirket=svn1')
+    assert r.status_code == 200 and r.headers['content-security-policy'] == app_module.CSP
+    assert '1 / 2 bildirim' in r.text and '38,5 milyon USD' in r.text and '%18,0' in r.text
+    assert 'href="/day/2026-11-02#s201"' in r.text
+
+    # Zero-match filter keeps input values and shows clear button
+    r_empty = client.get('/genel?gun=2026-11-02&sirket=ZZZ9')
+    assert r_empty.status_code == 200 and '0 / 2 bildirim' in r_empty.text
+    assert 'value="ZZZ9"' in r_empty.text and 'Eşleşen bildirim yok' in r_empty.text and 'Filtreleri temizle' in r_empty.text
+
+    # Theme switch preserves validated /genel filters and drops arbitrary parameters
+    r_t = client.get(
+        '/tema',
+        headers={'Referer': f'{LOCAL}/genel?gun=2026-11-02&onem=high&evil=1&fiyat=201'},
+        follow_redirects=False,
+    )
+    assert r_t.status_code == 303 and r_t.headers['location'] == '/genel?gun=2026-11-02&onem=high&fiyat=201'
+
+    # Night window: /genel?fiyat=201 returns 200, explains night window, and NEVER opens DB; /day stays 503
+    db_calls = []
+    monkeypatch.setattr(charts, 'overview_chart_for_item', lambda item: db_calls.append(item) or ('', ''))
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: True)
+    r_night = client.get('/genel?gun=2026-11-02&fiyat=201')
+    assert r_night.status_code == 200 and not db_calls and html.escape(panel.WINDOW_MSG) in r_night.text
+    assert '38,5 milyon USD' in r_night.text
+    assert client.get('/day/2026-11-02').status_code == 503

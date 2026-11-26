@@ -130,7 +130,7 @@ def ask(question, runner=None, now=None, history=None):
 
 
 LINKS = (
-    ('/genel', 'Genel bakış'),
+    ('/genel', 'Finansal genel bakış'),
     ('/days', 'Sabah listeleri'),
     ('/themes', 'Haftalık temalar'),
     ('/', 'Araştırma asistanı'),

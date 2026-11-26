@@ -149,7 +149,7 @@ def days(request: Request):
 @app.get('/genel')
 @app.get('/kontroller')
 def overview(request: Request):
-    # saved lists + review log only (no DB read, so no night-window block)
+    # saved lists + review log only by default; optional ?fiyat= opens one read-only chart outside the night window
     reviews = panel.load_reviews()
     rows = panel.review_rows(reviews)
     rstats = panel.reason_stats(reviews)
@@ -157,19 +157,38 @@ def overview(request: Request):
         return send(request, 200, panel.render_reviews(rows, rstats))
     watch, broken = watchlist.load()
     all_days = panel.available_days()
-    latest = (panel.load_day(all_days[0]) or []) if all_days else []
+    params = panel.parse_overview_params(request.url.query, valid_days=set(all_days))
+    selected_day = params.get('gun') or (all_days[0] if all_days else None)
+    day_items = (panel.load_day(selected_day) or []) if selected_day else []
+    filtered_items = panel.filter_overview_items(day_items, reviews, params, watch=None if broken else watch)
+    price_item = None
+    price_html, price_note = '', ''
+    if params.get('fiyat'):
+        price_item = next((i for i in filtered_items if i['news_id'] == params['fiyat']), None)
+        if price_item is not None:
+            if chat.in_collection_window(datetime.now()):
+                price_note = panel.WINDOW_MSG
+            else:
+                from kap_triage.web.charts import overview_chart_for_item
+
+                price_html, price_note = overview_chart_for_item(price_item)
     return send(
         request,
         200,
         panel.render_overview(
             panel.all_day_stats(all_days, reviews),
-            latest,
+            day_items,
             reviews,
             rows,
             rstats,
             watch=watch,
             watch_broken=broken,
             query=request.url.query,
+            selected_day=selected_day,
+            filters=params,
+            price_item=price_item,
+            price_html=price_html,
+            price_note=price_note,
         ),
     )
 

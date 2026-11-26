@@ -61,6 +61,7 @@ SAMPLE_BANNER = (
 DECISIONS = {'confirm': 'Doğru (KAP metniyle kontrol ettim)', 'reject': 'Yanlış (çıkarım hatalı)'}
 DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 KAP_RE = re.compile(r'^https://(www\.)?kap\.org\.tr/')
+SAMPLE_KAP_RE = re.compile(r'^https://(www\.)?kap\.org\.tr/tr/Bildirim/ornek-')
 
 e = lambda x: html.escape('' if x is None else str(x))
 
@@ -183,7 +184,10 @@ def available_days():
     return sorted((d for d in days if DAY_RE.match(d)), reverse=True)
 
 
-def kap_link(url):
+def kap_link(url, news_id=None):
+    if url and SAMPLE_KAP_RE.match(url):
+        local = f' · <a href="#s{e(news_id)}">yerel kaynak</a>' if news_id else ''
+        return f'<span class="badge">Örnek kaynak</span>{local}'
     return (
         f'<a href="{e(url)}" target="_blank" rel="noopener noreferrer">KAP</a>'
         if url and KAP_RE.match(url)
@@ -232,7 +236,9 @@ h2{font-size:clamp(1.15rem,2.3vw,1.45rem);line-height:1.3;margin:28px 0 10px}
 a{color:var(--accent);text-underline-offset:.18em}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:10px 0}
-.card,.review,#son{scroll-margin-top:16px}
+.card,.review,.source-box,#son,#piyasa{scroll-margin-top:16px}
+.source-box{margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.source-box .src{margin:4px 0}
 main>.card.high:first-child{padding:6px 12px;margin:0 0 10px;font-size:.84rem;line-height:1.38}
 .card[id^=c]>div:not([class]):has(+.src),.card[id^=c]>div:not([class]):has(+div:not([class])){font-weight:600;margin-top:4px}
 .flag{border-left:4px solid var(--red)}.high{border-left:4px solid var(--amber)}
@@ -352,6 +358,20 @@ def source_html(source):
 
 
 TR_MONTHS = ('Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara')
+TR_MONTHS_FULL = (
+    'Ocak',
+    'Şubat',
+    'Mart',
+    'Nisan',
+    'Mayıs',
+    'Haziran',
+    'Temmuz',
+    'Ağustos',
+    'Eylül',
+    'Ekim',
+    'Kasım',
+    'Aralık',
+)
 
 
 def tr_time(at):
@@ -380,13 +400,26 @@ def render_item(item, day, review, chart='', source=None, watched=None, back=Non
         badges += '<span class="badge">takipte</span>'  # neutral: green is "kontrol edildi"
     from kap_triage.assistant.names import company_label
 
+    nid = item['news_id']
     out = [
-        f'<div class="card {cls}" id="c{e(item["news_id"])}"><b>{e(company_label(item["symbol"], short=True))}</b> '
-        f'<span class="muted">{e(item["symbol"])}</span>{badges} · {kap_link(item.get("kap_url"))}'
+        f'<div class="card {cls}" id="c{e(nid)}"><b>{e(company_label(item["symbol"], short=True))}</b> '
+        f'<span class="muted">{e(item["symbol"])}</span>{badges} · {kap_link(item.get("kap_url"), news_id=nid)}'
     ]
     if item.get('amount') is not None:
         out.append(f'<div>Tutar: {e(tr_num(item["amount"], 0))} {e(item.get("currency"))}</div>')
-        out.append(source_html(source))
+    if item.get('amount') is not None:
+        if source is None:
+            src_body = '<div class="src muted">Kaynak metin okunamadı; KAP bildirimini kontrol edin.</div>'
+        else:
+            src_body = source_html(source)
+            if source[0] is not None:
+                src_body += '<div class="muted">Tutar kaynak metinde eşleşti (analist doğrulamasından ayrıdır).</div>'
+    else:
+        src_body = '<div class="src muted">Tutar çıkarılmadığı için kaynak cümle eşleştirmesi yapılmadı.</div>'
+    out.append(
+        f'<div class="source-box" id="s{e(nid)}"><div class="muted"><b>Kaynak bölümü</b> · '
+        f'{kap_link(item.get("kap_url"), news_id=nid)}</div>{src_body}</div>'
+    )
     reasons = [reason_text(r) for r in imp.get('reasons', [])]
     if reasons:
         out.append(f'<div>Neden: {e("; ".join(reasons))}</div>')
@@ -586,10 +619,88 @@ def render_week(start, view, sectors, urls):
 
 # --- overview (/genel) and review history (/kontroller): saved lists + review log only, no DB, no model ---
 CHART_DAYS = 30
-OVERVIEW_CSS = """.overview-lead{margin:0 0 24px;max-width:65ch}
-.analysis-notes{margin-top:28px;padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+OVERVIEW_CSS = """main:has(.dashboard){max-width:1280px;padding-top:10px}
+.dashboard{display:flex;flex-direction:column;gap:10px}
+.dashboard h2{margin:2px 0 6px;font-size:clamp(1.1rem,1.9vw,1.3rem)}
+.dashboard h3{margin:8px 0 6px;font-size:1rem}
+.dash-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.dash-title{display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap}
+.dash-head h1{font-size:clamp(1.5rem,2.4vw,1.9rem);line-height:1.15;margin:0}
+.eyebrow{font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.dash-date{margin:0;font-weight:600;color:var(--muted)}
+.kpi-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.kpi-card{background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:8px;padding:8px 14px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;box-shadow:var(--shadow)}
+.kpi-card.warn{border-top-color:var(--amber)}
+.kpi-card.flag{border-top-color:var(--red)}
+.kpi-card b{font-size:clamp(1.4rem,2.4vw,1.8rem);line-height:1.1;font-variant-numeric:tabular-nums;color:var(--ink)}
+.kpi-card span{font-weight:600;text-align:right}
+.kpi-scope{margin:2px 0 0}
+.hero-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:start}
+.hero-lead{grid-column:span 6;display:flex;flex-direction:column;justify-content:space-between;border-top:3px solid var(--accent)}
+.hero-half{grid-column:span 6;display:flex;flex-direction:column;justify-content:space-between;border-top:3px solid var(--accent)}
+.hero-full{grid-column:span 12;display:flex;flex-direction:column;justify-content:space-between;border-top:3px solid var(--accent)}
+.hero-stack{grid-column:span 6;display:grid;grid-template-columns:1fr;gap:12px}
+.hero-stack .dash-card{display:flex;flex-direction:column;justify-content:space-between}
+.dash-card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 16px;min-width:0;box-shadow:var(--shadow)}
+.card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.co-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:650;margin:4px 0 2px}
+.ticker{display:inline-block;background:var(--q);color:var(--ink);padding:3px 8px;border-radius:4px;font:700 .85rem ui-monospace,SFMono-Regular,Menlo,monospace}
+.deal-kind{font-size:.82rem;color:var(--muted);font-weight:600}
+.hero-amount{font-size:clamp(1.5rem,3vw,2.25rem);font-weight:700;letter-spacing:-.02em;line-height:1.12;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+.compact-amount{font-size:clamp(1.5rem,2.2vw,1.75rem);font-weight:700;letter-spacing:-.015em;line-height:1.12;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+.amount-note{font-size:.85rem;color:var(--amber);font-weight:600;margin:0 0 4px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.facts small{display:block;color:var(--muted)}.facts b{display:block;font-size:1rem;font-variant-numeric:tabular-nums;margin-top:2px}
+.card-why{margin:6px 0 0;font-size:.94rem}
+.card-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+.pill{display:inline-block;font-size:.8rem;font-weight:650;padding:3px 8px;border-radius:4px;border:1px solid var(--line);color:var(--muted);background:var(--surface)}
+.pill.high{color:var(--accent);border-color:var(--accent);background:var(--q)}
+.pill.ok{color:var(--green);border-color:var(--green);background:var(--tint-green)}
+.pill.warn{color:var(--amber);border-color:var(--amber)}
+.pill.done{color:var(--green);border-color:var(--green);background:var(--tint-green)}
+.pill.flag{color:var(--red);border-color:var(--red);background:var(--tint-red)}
+.btn-sec{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font-weight:600;text-decoration:none}
+.btn-sec:hover{background:var(--q);border-color:var(--accent);color:var(--accent)}
+.filter-form{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:end;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:8px 0 12px}
+.filter-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.filter-field label{font-size:.84rem;font-weight:600;color:var(--muted)}
+.filter-field input,.filter-field select{width:100%}
+.filter-check{display:flex;align-items:center;gap:8px;min-height:38px;font-size:.88rem;font-weight:600;color:var(--ink)}
+.filter-check input{width:auto}
+.filter-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.result-list{display:flex;flex-direction:column;gap:12px}
+.result-item{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.result-item.is-selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.result-main{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.result-amt{font-size:clamp(1.2rem,2.2vw,1.5rem);font-weight:700;font-variant-numeric:tabular-nums}
+.result-meta{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0;font-size:.9rem;color:var(--muted)}
+.result-links{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.why-details{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.why-details summary{font-weight:600;color:var(--accent)}
+.empty-box{background:var(--surface);border:1px dashed var(--line);border-radius:8px;padding:20px;text-align:center}
+.dash-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;align-items:stretch}
+.span-8{grid-column:span 8}.span-4{grid-column:span 4}.span-6{grid-column:span 6}.span-12{grid-column:span 12}
+.price-panel{margin:8px 0 0}.price-panel .price-svg{width:100%;max-width:100%;height:auto;display:block}
+.split-warn{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--amber);background:var(--bg);font-size:.875rem}
+.chart-table{margin-top:10px}
+.donut-wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:10px}
+.donut-svg{width:148px;height:148px;flex-shrink:0}
+.donut-legend{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;flex:1;min-width:140px}
+.donut-legend li{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.88rem}
+.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.dot.clean{background:var(--accent)}.dot.pending{background:var(--amber)}.dot.confirmed{background:var(--green)}.dot.rejected{background:var(--red)}
+.rev-list{display:flex;flex-direction:column;gap:12px;margin:12px 0}
+.rev-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:.9rem}
+.rev-head>b{white-space:nowrap;flex-shrink:0}
+.rev-track{height:11px;background:var(--q);border-radius:4px;overflow:hidden;margin-top:4px}
+.rev-fill{display:block;height:100%;background:var(--accent);border-radius:4px}
+.nollm-fill{display:block;height:100%;background:var(--muted);opacity:.7;border-radius:4px}.nollm-fill.live{background:var(--accent);opacity:1}
+.overview-lead{margin:0 0 24px;max-width:65ch}
+.analysis-notes{margin-top:8px;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .analysis-notes summary{font-weight:700;color:var(--accent)}
 .ov{margin:10px 0 6px;padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.dashboard .ov{margin:8px 0 0;padding:0;border:0;background:transparent}
 .ov figcaption{margin-bottom:8px}
 .cols{display:flex;align-items:flex-end;gap:2px;height:clamp(150px,20vw,220px);border-bottom:1px solid var(--line)}
 .col{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
@@ -608,7 +719,9 @@ OVERVIEW_CSS = """.overview-lead{margin:0 0 24px;max-width:65ch}
 .hbar .hit{background:var(--accent)}.hbar .miss{background:var(--muted);opacity:.5}
 .hv{font-size:.85rem;color:var(--muted);white-space:nowrap}
 .scroll{overflow-x:auto}.scroll table.t td:first-child{white-space:nowrap}table.t th.n,table.t td.n{text-align:right}
-@media (max-width:640px){.hr{grid-template-columns:1fr auto}.hr .hv{order:2}.hr .hbar{order:3;grid-column:1/-1}}
+@media (min-width:1024px){.dashboard .muted,.dashboard .eyebrow,.dashboard .pill,.dashboard .deal-kind,.dashboard .facts small,.dashboard .filter-field label,.dashboard .xlab,.dashboard .key,.dashboard .donut-legend li{font-size:.875rem}}
+@media (max-width:900px){.dashboard .hero-grid,.dashboard .dash-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .hero-lead,.dashboard .hero-full,.dashboard .span-8,.dashboard .span-4,.dashboard .span-6,.dashboard .span-12{grid-column:span 2}.dashboard .hero-half{grid-column:span 1}.dashboard .hero-stack{grid-column:span 2;grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.hr{grid-template-columns:1fr auto}.hr .hv{order:2}.hr .hbar{order:3;grid-column:1/-1}.dashboard .kpi-grid,.dashboard .hero-grid,.dashboard .hero-stack,.dashboard .dash-grid,.dashboard .filter-form,.dashboard .facts{grid-template-columns:1fr}.dashboard .hero-lead,.dashboard .hero-half,.dashboard .hero-full,.dashboard .hero-stack,.dashboard .span-8,.dashboard .span-4,.dashboard .span-6,.dashboard .span-12{grid-column:span 1}.dashboard button,.dashboard .action,.dashboard .btn-sec{min-height:44px;display:inline-flex;align-items:center;justify-content:center}}
 @media (max-width:480px){.xlab:has(span:nth-child(12)){justify-content:space-between}.xlab:has(span:nth-child(12)) span{flex:0 0 auto}.xlab:has(span:nth-child(12)) span:not(:first-child,:last-child){display:none}}"""
 # watchlist layer on the overview (only when the watchlist is shown): inline remove buttons, the add box
 OV_WATCH_CSS = (
@@ -642,6 +755,11 @@ def tr_day(day, year=True):
     return f'{d.day} {TR_MONTHS[d.month - 1]}' + (f' {d.year}' if year else '')
 
 
+def tr_day_full(day):
+    d = date.fromisoformat(day)
+    return f'{d.day} {TR_MONTHS_FULL[d.month - 1]} {d.year}'
+
+
 def day_counts(items, reviews):
     """Counts of one saved list: disclosures, look first (high or flagged), flagged, flagged with a decision."""
     look = [i for i in items if i['importance']['needs_review'] or i['importance']['level'] == 'high']
@@ -663,10 +781,10 @@ def count_text(day, c):
     return f'{tr_day(day)}: {c["n"]} bildirim · önce bak {c["look"]} · kontrol et {c["flagged"]} (kontrol edilen {c["done"]})'
 
 
-def column_chart(stats):
-    """The last CHART_DAYS saved lists as stacked columns (kontrol et at the base, then önce bak, then the rest);
-    each column links to its day; the tooltip and the table below carry the numbers."""
-    days = sorted(stats)[-CHART_DAYS:]
+def column_chart(stats, end_day=None):
+    """Up to CHART_DAYS saved lists ending at end_day (or latest) as stacked columns (kontrol et, yüksek önem
+    without flag, then other); each column links to its day."""
+    days = [d for d in sorted(stats) if end_day is None or d <= end_day][-CHART_DAYS:]
     if not days:
         return ''
     top = max(stats[d]['n'] for d in days) or 1
@@ -683,12 +801,13 @@ def column_chart(stats):
         show = k == len(days) - 1 or (k % 5 == 0 and len(days) - 1 - k >= 3)  # sparse labels that never collide
         labels.append(f'<span>{e(tr_day(d, year=False)) if show else ""}</span>')
     keys = (
-        '<div class="keys"><span class="key"><i class="seg flag"></i>kontrol et</span>'
-        '<span class="key"><i class="seg look"></i>önce bak (yüksek önem)</span><span class="key"><i class="seg other"></i>diğer</span></div>'
+        '<div class="keys"><span class="key"><i class="seg flag"></i>kontrol için işaretlenen</span>'
+        '<span class="key"><i class="seg look"></i>yüksek önem (işaretsiz)</span><span class="key"><i class="seg other"></i>diğer</span></div>'
     )
     return (
-        f'<figure class="ov"><figcaption class="muted">Son {len(days)} sabah listesi: günlük bildirim sayısı (en yüksek {top}). '
-        f'Sütuna tıklayınca o gün açılır; sayılar üzerine gelince ve aşağıdaki tabloda.</figcaption>'
+        f'<figure class="ov"><figcaption class="muted">Son {len(days)} kayıtlı sabah listesi '
+        f'(eksen 0–{top} bildirim; kayıt olmayan takvim günleri gösterilmez). '
+        f'Sütuna tıklayınca o gün açılır.</figcaption>'
         f'<div class="cols">{"".join(cols)}</div><div class="xlab">{"".join(labels)}</div>{keys}</figure>'
     )
 
@@ -785,60 +904,665 @@ def days_table(stats):
     )
 
 
-def render_overview(stats, last_items, reviews, rows, rstats, watch=None, watch_broken=False, query=''):
-    """Lead with the latest saved list and keep the measurement details available on demand."""
-    days = sorted(stats, reverse=True)
-    body = [
-        chat.NAV,
-        '<h1>Genel bakış</h1>',
-        '<p class="muted overview-lead">Yeni iş ilişkisi bildirimlerini önem sırasıyla inceleyin ve '
-        'analist kontrolü bekleyen çıkarımları görün.</p>',
-    ]
-    if not days:
-        body.append('<p>Kayıtlı sabah listesi yok.</p>')
+OVERVIEW_ONEM = ('high', 'medium', 'low')
+OVERVIEW_KONTROL = ('clean', 'pending', 'confirmed', 'rejected')
+OVERVIEW_KEYS = ('gun', 'sirket', 'onem', 'kontrol', 'takip', 'fiyat')
+EVENT_TYPE_TR = {
+    'tender': 'İhale',
+    'order': 'Sipariş',
+    'contract': 'Sözleşme',
+    'framework': 'Çerçeve anlaşma',
+    'mou': 'Niyet mektubu',
+}
+KONTROL_LABELS = {
+    'clean': ('Uyarı yok', 'ok'),
+    'pending': ('Kontrol bekliyor', 'warn'),
+    'confirmed': ('Analist doğruladı', 'done'),
+    'rejected': ('Çıkarım hatalı', 'flag'),
+}
+LEVEL_BADGE_TR = {'high': 'Yüksek önem', 'medium': 'Orta önem', 'low': 'Düşük önem'}
+REASON_ORDER = (
+    'size_vs_revenue',
+    'size_vs_history',
+    'long_contract',
+    'size_absolute',
+    'foreign_currency',
+    'revision',
+    'no_increase',
+    'no_rate',
+    'no_amount',
+)
+
+
+def parse_overview_params(query, valid_days=None):
+    """Validate single-value GET parameters for /genel against strict allowlists."""
+    raw = parse_qs(query or '', keep_blank_values=False)
+    out = {}
+    gun = (raw.get('gun') or [''])[0].strip()
+    if gun and DAY_RE.fullmatch(gun) and (valid_days is None or gun in valid_days):
+        out['gun'] = gun
+    sirket = (raw.get('sirket') or [''])[0].strip().upper()
+    if sirket and re.fullmatch(r'[A-Z0-9]{1,10}', sirket):
+        out['sirket'] = sirket
+    onem = (raw.get('onem') or [''])[0].strip()
+    if onem in OVERVIEW_ONEM:
+        out['onem'] = onem
+    kontrol = (raw.get('kontrol') or [''])[0].strip()
+    if kontrol in OVERVIEW_KONTROL:
+        out['kontrol'] = kontrol
+    if (raw.get('takip') or [''])[0].strip() == '1':
+        out['takip'] = '1'
+    fiyat = (raw.get('fiyat') or [''])[0].strip()
+    if fiyat and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', fiyat):
+        out['fiyat'] = fiyat
+    return out
+
+
+def encode_overview_query(params):
+    """Re-encode only validated /genel parameters in stable order."""
+    pairs = [(k, params[k]) for k in OVERVIEW_KEYS if params.get(k)]
+    return urlencode(pairs)
+
+
+def display_currency(currency):
+    if not currency:
+        return ''
+    return 'TL' if str(currency).upper() in ('TRY', 'TL') else str(currency).upper()
+
+
+def fmt_short_amount(amount, currency):
+    from kap_triage.analysis.morning import tr_num
+
+    cur = display_currency(currency)
+    val = float(amount)
+    abs_v = abs(val)
+    if abs_v >= 1e9:
+        s = tr_num(val / 1e9, 1).removesuffix(',0')
+        unit = f'{s} milyar'
+    elif abs_v >= 1e6:
+        s = tr_num(val / 1e6, 1).removesuffix(',0')
+        unit = f'{s} milyon'
     else:
-        last = days[0]
-        c = stats[last]
-        tiles = ''.join(
-            f'<div class="tile"><b>{v}</b><span>{e(k)}</span></div>'
-            for v, k in (
-                (c['n'], 'Bildirim'),
-                (c['look'], 'Önce bak'),
-                (c['flagged'], 'Kontrol için işaretlenen'),
-                (f'{c["done"]}/{c["flagged"]}', 'Kontrol edilen'),
+        unit = tr_num(val, 0)
+    return f'{unit} {cur}'.strip()
+
+
+def fmt_full_amount(amount, currency):
+    from kap_triage.analysis.morning import tr_num
+
+    cur = display_currency(currency)
+    return f'{tr_num(amount, 0)} {cur}'.strip()
+
+
+def is_revision_item(item):
+    return bool(item.get('is_revision') or item['importance'].get('kind') == 'revision')
+
+
+def deal_type_label(item):
+    if is_revision_item(item):
+        return 'Revizyon'
+    return EVENT_TYPE_TR.get((item.get('event_type') or '').lower(), 'Yeni iş ilişkisi')
+
+
+def verification_status(item, reviews):
+    """(code, Turkish label, css class) strictly from needs_review and latest review decision."""
+    if not item['importance']['needs_review']:
+        return 'clean', KONTROL_LABELS['clean'][0], KONTROL_LABELS['clean'][1]
+    rev = reviews.get(item['news_id'])
+    if rev and rev.get('decision') == 'confirm':
+        return 'confirmed', KONTROL_LABELS['confirmed'][0], KONTROL_LABELS['confirmed'][1]
+    if rev and rev.get('decision') == 'reject':
+        return 'rejected', KONTROL_LABELS['rejected'][0], KONTROL_LABELS['rejected'][1]
+    return 'pending', KONTROL_LABELS['pending'][0], KONTROL_LABELS['pending'][1]
+
+
+def revenue_reason(item):
+    return next((r for r in item['importance'].get('reasons', []) if r.get('code') == 'size_vs_revenue'), None)
+
+
+def primary_reason_text(item):
+    from kap_triage.analysis.morning import reason_text
+
+    reasons = item['importance'].get('reasons', [])
+    if not reasons:
+        return 'Finansal gerekçe kaydedilmedi.'
+    rank = {code: idx for idx, code in enumerate(REASON_ORDER)}
+    best = min(reasons, key=lambda r: rank.get(r.get('code'), 99))
+    txt = reason_text(best)
+    return txt[0].upper() + txt[1:] if txt else 'Finansal gerekçe kaydedilmedi.'
+
+
+def reaction_summary(item):
+    from kap_triage.analysis.morning import tr_num
+
+    rx = item.get('reaction')
+    if not rx or rx.get('status') in ('no_symbol_bars', 'no_bar'):
+        return 'Fiyat verisi yok'
+    if rx.get('status') == 'too_early':
+        return 'Tepki günü henüz oluşmadı (fiyat verisi bu tarihe ulaşmıyor)'
+    if rx.get('ar0') is None:
+        return 'Fiyat verisi yok'
+    sign = '+' if rx['ar0'] >= 0 else ''
+    text = f"Tepki günü XU100'e göre fark: {sign}{tr_num(rx['ar0'] * 100, 1)} yüzde puan"
+    if rx.get('t0'):
+        text += f' ({rx["t0"]})'
+    if rx.get('status') != 'short_history' and rx.get('z0') is not None:
+        text += f' · z {tr_num(rx["z0"], 1)}'
+    if rx.get('possible_split'):
+        text += ' · olası bölünme/bedelsiz uyarısı'
+    return text
+
+
+def filter_overview_items(items, reviews, params, watch=None):
+    from kap_triage.analysis.morning import priority
+
+    wset = set(watch or ())
+    out = []
+    for item in items:
+        if params.get('sirket') and item['symbol'].upper() != params['sirket']:
+            continue
+        if params.get('onem') and item['importance']['level'] != params['onem']:
+            continue
+        if params.get('kontrol') and verification_status(item, reviews)[0] != params['kontrol']:
+            continue
+        if params.get('takip') == '1' and watch is not None and item['symbol'] not in wset:
+            continue
+        out.append(item)
+    return sorted(out, key=priority)
+
+
+def _amount_display(item, status_code):
+    """(headline_text, full_text, warning_note) for an item's extracted amount."""
+    imp = item['importance']
+    amt = item.get('amount')
+    cur = item.get('currency')
+    if amt is None:
+        if 'run_error' in imp.get('needs_review_reasons', []):
+            return 'Tutar çıkarılamadı', 'Çıkarım başarısız oldu', 'Çıkarım hatası'
+        return 'Tutar açıklanmadı', 'Bildirimde tutar belirtilmedi', ''
+    short_s = fmt_short_amount(amt, cur)
+    full_s = fmt_full_amount(amt, cur)
+    note = ''
+    if status_code == 'pending':
+        note = 'Kontrol bekleyen çıkarım'
+    elif status_code == 'rejected':
+        note = 'Çıkarım hatalı olarak işaretlendi'
+    if is_revision_item(item) and item.get('previous_amount') is not None:
+        delta = amt - item['previous_amount']
+        delta_s = fmt_short_amount(delta, cur)
+        return (
+            short_s,
+            f'Yeni toplam: {full_s} · Revizyon artışı: {fmt_full_amount(delta, cur)} (önceki: {fmt_full_amount(item["previous_amount"], cur)})',
+            f'Revizyon artışı: {delta_s}' + (f' · {note}' if note else ''),
+        )
+    return short_s, full_s, note
+
+
+def _revenue_fact(item):
+    from kap_triage.analysis.morning import tr_num
+
+    rr = revenue_reason(item)
+    rev_label = 'Revizyon artışı / yıllık ciro' if is_revision_item(item) else 'Tutar / yıllık ciro'
+    if not rr:
+        return rev_label, 'Ciro oranı hesaplanamadı', ''
+    pct_s = f'%{tr_num(rr["ratio"] * 100, 1)}'
+    src_s = 'İlgili bilanço' if rr.get('source') == 'own' else 'Son yıl sonu bilançosu'
+    if rr.get('extreme'):
+        src_s += ' · olağandışı oran'
+    return rev_label, pct_s, src_s
+
+
+def _price_url(base_params, news_id):
+    p = {**base_params, 'fiyat': str(news_id)}
+    q = encode_overview_query(p)
+    return f'/genel?{q}#piyasa' if q else f'/genel?fiyat={e(news_id)}#piyasa'
+
+
+def _render_featured_card(item, selected_day, reviews, base_params, card_cls, compact=False):
+    from kap_triage.assistant.names import company_label
+
+    imp = item['importance']
+    nid = item['news_id']
+    st_code, st_label, st_cls = verification_status(item, reviews)
+    lvl_label = LEVEL_BADGE_TR.get(imp['level'], imp['level'])
+    lvl_cls = 'high' if imp['level'] == 'high' else ''
+    amt_short, amt_full, amt_note = _amount_display(item, st_code)
+    rev_label, rev_val, rev_src = _revenue_fact(item)
+    why = primary_reason_text(item)
+    src_href = f'/day/{e(selected_day)}#s{e(nid)}'
+    price_href = _price_url(base_params, nid)
+    amt_cls = 'compact-amount' if compact else 'hero-amount'
+    rev_extra = ''
+    if is_revision_item(item) and item.get('previous_amount') is not None and item.get('amount') is not None:
+        rev_extra = f'<div class="muted">Yeni toplam tutar: {e(amt_short)}</div>'
+    if compact:
+        return (
+            f'<article class="dash-card {card_cls}"><div>'
+            f'<div class="card-top"><span class="deal-kind">{e(deal_type_label(item))}</span>'
+            f'<div class="pills"><span class="pill {lvl_cls}">{e(lvl_label)}</span>'
+            f'<span class="pill {st_cls}">{e(st_label)}</span></div></div>'
+            f'<div class="co-line"><span class="ticker">{e(item["symbol"])}</span> '
+            f'<span>{e(company_label(item["symbol"], short=True))}</span></div>'
+            f'<div class="{amt_cls}" title="{e(amt_full)}">{e(amt_short)}</div>'
+            + (f'<div class="amount-note">{e(amt_note)}</div>' if amt_note else '')
+            + f'<div class="muted">{e(rev_label)}: <b>{e(rev_val)}</b>'
+            + (f' · {e(rev_src)}' if rev_src else '')
+            + '</div></div>'
+            + f'<div class="card-actions"><a href="{src_href}">Kaynağı incele →</a>'
+            f'<a class="muted" href="{e(price_href)}">Fiyat grafiğini aç</a></div></article>'
+        )
+    long_note = ''
+    if any(r.get('code') == 'long_contract' for r in imp.get('reasons', [])):
+        long_note = '<div class="muted">Toplam sözleşme tutarının yıllık ciroya oranıdır; yıllık gelir tahmini değildir.</div>'
+    return (
+        f'<article class="dash-card {card_cls}"><div>'
+        f'<div class="card-top"><span class="deal-kind">{e(deal_type_label(item))}</span>'
+        f'<div class="pills"><span class="pill {lvl_cls}">{e(lvl_label)}</span>'
+        f'<span class="pill {st_cls}">{e(st_label)}</span></div></div>'
+        f'<div class="co-line"><span class="ticker">{e(item["symbol"])}</span> '
+        f'<span>{e(company_label(item["symbol"], short=True))}</span></div>'
+        f'<div class="{amt_cls}" title="{e(amt_full)}">{e(amt_short)}</div>'
+        + (f'<div class="amount-note">{e(amt_note)}</div>' if amt_note else '')
+        + rev_extra
+        + f'<div class="facts"><div><small>{e(rev_label)}</small><b>{e(rev_val)}</b>'
+        + (f'<small>{e(rev_src)}</small>' if rev_src else '')
+        + f'</div><div><small>İşlem türü</small><b>{e(deal_type_label(item))}</b></div>'
+        f'<div><small>Kontrol durumu</small><b>{e(st_label)}</b></div></div>'
+        f'<p class="card-why"><b>Neden öne çıktı?</b> {e(why)}</p>{long_note}</div>'
+        f'<div class="card-actions"><a class="action" href="{src_href}">Kaynağı incele →</a>'
+        f'<a class="btn-sec" href="{e(price_href)}">Fiyat grafiğini aç</a></div></article>'
+    )
+
+
+def _render_result_item(item, selected_day, reviews, base_params, selected_price_id=None):
+    from kap_triage.analysis.morning import REVIEW_TR, reason_text
+    from kap_triage.assistant.names import company_label
+
+    imp = item['importance']
+    nid = item['news_id']
+    st_code, st_label, st_cls = verification_status(item, reviews)
+    lvl_label = LEVEL_BADGE_TR.get(imp['level'], imp['level'])
+    lvl_cls = 'high' if imp['level'] == 'high' else ''
+    amt_short, amt_full, amt_note = _amount_display(item, st_code)
+    rev_label, rev_val, rev_src = _revenue_fact(item)
+    rx_str = reaction_summary(item)
+    src_href = f'/day/{e(selected_day)}#s{e(nid)}'
+    price_href = _price_url(base_params, nid)
+    sel_cls = ' is-selected' if selected_price_id == nid else ''
+
+    all_reasons = [
+        f'<li>{e(reason_text(r))}'
+        + (f' <span class="muted">(+{e(r["points"])} puan)</span>' if r.get('points') else '')
+        + '</li>'
+        for r in imp.get('reasons', [])
+    ]
+    rev_rec = reviews.get(nid)
+    review_detail = ''
+    if imp['needs_review']:
+        rcodes = ', '.join(REVIEW_TR.get(c, c) for c in imp.get('needs_review_reasons', []))
+        review_detail += f'<p><b>Kontrol gerekçeleri:</b> {e(rcodes or "kayıtlı gerekçe yok")}</p>'
+    if rev_rec:
+        note_s = f' — {e(rev_rec["note"])}' if rev_rec.get('note') else ''
+        review_detail += (
+            f'<p><b>Analist kararı:</b> {e(DECISION_SHORT.get(rev_rec["decision"], rev_rec["decision"]))} '
+            f'({e(tr_time(rev_rec["at"]))}){note_s}</p>'
+        )
+    detail_html = (
+        '<details class="why-details"><summary>Neden öne çıktı? · tam tutar ve teknik ayrıntı</summary>'
+        f'<p><b>Tam tutar:</b> {e(amt_full)}</p>'
+        f'<p><b>Önem puanı:</b> {e(imp["score"])} ({e(lvl_label)})</p>'
+        + (f'<ul>{"".join(all_reasons)}</ul>' if all_reasons else '')
+        + review_detail
+        + '<p class="muted">Ciro oranı toplam sözleşmenin (revizyonda artışın) yıllık ciroya oranıdır; '
+        'yıllık gelir tahmini değildir. Kapanış farkı nedensellik kanıtlamaz.</p></details>'
+    )
+    return (
+        f'<article class="result-item{sel_cls}">'
+        f'<div class="result-main"><div class="co-line"><span class="ticker">{e(item["symbol"])}</span> '
+        f'<b>{e(company_label(item["symbol"], short=True))}</b> '
+        f'<span class="deal-kind">· {e(deal_type_label(item))}</span></div>'
+        f'<div class="pills"><span class="pill {lvl_cls}">{e(lvl_label)}</span>'
+        f'<span class="pill {st_cls}">{e(st_label)}</span></div></div>'
+        f'<div class="result-amt" title="{e(amt_full)}">{e(amt_short)}</div>'
+        + (f'<div class="amount-note">{e(amt_note)}</div>' if amt_note else '')
+        + f'<div class="result-meta"><span>{e(rev_label)}: <b>{e(rev_val)}</b>'
+        + (f' ({e(rev_src)})' if rev_src else '')
+        + f'</span><span>{e(rx_str)}</span></div>'
+        f'<div class="card-why">{e(primary_reason_text(item))}</div>'
+        f'<div class="result-links"><a class="btn-sec" href="{src_href}">Kaynağı incele →</a>'
+        f'<a class="btn-sec" href="{e(price_href)}">Fiyat grafiğini aç</a></div>'
+        f'{detail_html}</article>'
+    )
+
+
+def control_donut_html(filtered_items, reviews):
+    """SVG donut of the 4 verification statuses over filtered_items + accessible legend & table."""
+    counts = {k: 0 for k in OVERVIEW_KONTROL}
+    for item in filtered_items:
+        counts[verification_status(item, reviews)[0]] += 1
+    total = len(filtered_items)
+    if total == 0:
+        return (
+            '<div class="dash-card span-4"><h2>Kontrol durumu</h2>'
+            '<p class="muted">Filtrelenmiş sonuç dağılımı</p>'
+            '<div class="empty-box">Eşleşen bildirim yok</div></div>'
+        )
+    colours = {'clean': 'var(--accent)', 'pending': 'var(--amber)', 'confirmed': 'var(--green)', 'rejected': 'var(--red)'}
+    arcs, offset = [], 0.0
+    for code in OVERVIEW_KONTROL:
+        cnt = counts[code]
+        if not cnt:
+            continue
+        pct = cnt / total * 100.0
+        arcs.append(
+            f'<circle cx="80" cy="80" r="56" fill="none" pathLength="100" '
+            f'stroke="{colours[code]}" stroke-width="20" '
+            f'stroke-dasharray="{pct:.2f} {100.0 - pct:.2f}" '
+            f'stroke-dashoffset="{-offset:.2f}" transform="rotate(-90 80 80)"/>'
+        )
+        offset += pct
+    svg_html = (
+        f'<svg class="donut-svg" viewBox="0 0 160 160" role="img" '
+        f'aria-label="Kontrol durumu dağılımı, toplam {total} bildirim">'
+        '<circle cx="80" cy="80" r="56" fill="none" stroke="var(--q)" stroke-width="20"/>'
+        + ''.join(arcs)
+        + f'<text x="80" y="78" text-anchor="middle" style="fill:var(--ink);font-size:28px;font-weight:700">{total}</text>'
+        '<text x="80" y="98" text-anchor="middle" style="fill:var(--muted);font-size:12px">bildirim</text></svg>'
+    )
+    leg_items, trs = [], []
+    for code in OVERVIEW_KONTROL:
+        lbl = KONTROL_LABELS[code][0]
+        cnt = counts[code]
+        share = fmt1(cnt / total * 100.0)
+        leg_items.append(
+            f'<li><span><i class="dot {code}"></i>{e(lbl)}</span><b>{cnt} (%{share})</b></li>'
+        )
+        trs.append(f'<tr><td>{e(lbl)}</td><td class="n">{cnt}</td><td class="n">%{share}</td></tr>')
+    tbl = (
+        '<details class="chart-table"><summary>Sayısal tablo</summary>'
+        f'<table class="t"><tr><th>Durum</th><th class="n">Adet</th><th class="n">Pay</th></tr>{"".join(trs)}</table></details>'
+    )
+    return (
+        '<div class="dash-card span-4"><h2>Kontrol durumu</h2>'
+        f'<p class="muted">Filtrelenmiş {total} bildirimin doğrulama dağılımı</p>'
+        f'<div class="donut-wrap">{svg_html}<ul class="donut-legend">{"".join(leg_items)}</ul></div>{tbl}</div>'
+    )
+
+
+def revenue_bars_html(filtered_items, reviews):
+    """Top 5 eligible new deals by size_vs_revenue on a shared 0-based axis (excludes pending, rejected, revisions)."""
+    from kap_triage.analysis.morning import tr_num
+    from kap_triage.assistant.names import company_label
+
+    eligible = []
+    for item in filtered_items:
+        if is_revision_item(item):
+            continue
+        st_code = verification_status(item, reviews)[0]
+        if st_code in ('pending', 'rejected'):
+            continue
+        rr = revenue_reason(item)
+        if not rr:
+            continue
+        eligible.append((rr['ratio'] * 100.0, rr, item))
+    eligible.sort(key=lambda x: (-x[0], x[2]['symbol']))
+    top_rows = eligible[:5]
+    sub = (
+        f'Dahil edilen: {len(top_rows)} / {len(eligible)} uygun yeni işlem '
+        '(kontrol bekleyenler, hatalı çıkarımlar ve revizyonlar hariç; ortak 0 ekseni).'
+    )
+    if not top_rows:
+        return (
+            '<div class="dash-card span-6"><h2>Yıllık ciroya oran karşılaştırması</h2>'
+            f'<p class="muted">{e(sub)}</p>'
+            '<div class="empty-box">Karşılaştırmaya uygun yeni işlem bulunmuyor.</div></div>'
+        )
+    vmax = max(p for p, _, _ in top_rows) or 1.0
+    bars, trs = [], []
+    for pct, rr, item in top_rows:
+        w = max(pct / vmax * 100.0, 2.0)
+        co = f'{item["symbol"]} · {company_label(item["symbol"], short=True)}'
+        pct_s = f'%{tr_num(pct, 1)}'
+        src_s = 'İlgili bilanço' if rr.get('source') == 'own' else 'Son yıl sonu bilançosu'
+        amt_s = fmt_short_amount(item['amount'], item.get('currency')) if item.get('amount') is not None else '—'
+        bars.append(
+            f'<div><div class="rev-head"><span><b>{e(co)}</b> <span class="muted">({e(amt_s)})</span></span>'
+            f'<b>{e(pct_s)}</b></div>'
+            f'<div class="rev-track"><span class="rev-fill" style="width:{w:.2f}%"></span></div></div>'
+        )
+        trs.append(
+            f'<tr><td>{e(co)}</td><td class="n">{e(amt_s)}</td><td class="n">{e(pct_s)}</td><td>{e(src_s)}</td></tr>'
+        )
+    axis = f'<div class="muted" style="display:flex;justify-content:space-between"><span>%0</span><span>%{e(tr_num(vmax, 1))}</span></div>'
+    tbl = (
+        '<details class="chart-table"><summary>Sayısal tablo</summary><div class="scroll">'
+        '<table class="t"><tr><th>Şirket</th><th class="n">Tutar</th><th class="n">Ciro oranı</th><th>Kaynak</th></tr>'
+        f'{"".join(trs)}</table></div></details>'
+    )
+    return (
+        '<div class="dash-card span-6"><h2>Yıllık ciroya oran karşılaştırması</h2>'
+        f'<p class="muted">{e(sub)}</p><div class="rev-list">{"".join(bars)}</div>{axis}{tbl}</div>'
+    )
+
+
+def no_llm_comparison_html():
+    """Existing 100-disclosure NO_LLM series for the collapsible analysis-notes section."""
+    vmax = 30.0
+    bars = []
+    for label, k, n, live in reliability.NO_LLM:
+        w = max(k / vmax * 100.0, 2.5)
+        cls = 'nollm-fill live' if live else 'nollm-fill'
+        bars.append(
+            f'<div><div class="rev-head"><span>{e(label)}</span><b>{k}/{n}</b></div>'
+            f'<div class="rev-track"><span class="{cls}" style="width:{w:.2f}%"></span></div></div>'
+        )
+    return (
+        '<h3>LLM olmadan ve LLM ile (Set C · 100 bildirim)</h3>'
+        '<p class="muted">Aynı 100 bildirimde uyarısız yanlış tutar/para birimi sayısı (tek tek bildirimlere güven yüzdesi olarak uygulanmaz).</p>'
+        f'<div class="rev-list">{"".join(bars)}</div>'
+    )
+
+
+def render_overview(
+    stats,
+    last_items,
+    reviews,
+    rows,
+    rstats,
+    watch=None,
+    watch_broken=False,
+    query='',
+    selected_day=None,
+    filters=None,
+    price_item=None,
+    price_html='',
+    price_note='',
+):
+    """Financial overview (/genel): KPIs, featured deals, GET filter form, charts and collapsible research notes."""
+    from kap_triage.analysis.morning import LEVEL_TR
+    from kap_triage.assistant.names import company_label
+
+    days = sorted(stats, reverse=True)
+    selected_day = selected_day if (selected_day and selected_day in stats) else (days[0] if days else None)
+    watch_on = watch is not None or watch_broken
+    params = dict(filters) if filters is not None else parse_overview_params(query, valid_days=set(days) if days else None)
+    if selected_day:
+        params_with_day = {**params, 'gun': selected_day} if selected_day != (days[0] if days else None) else {k: v for k, v in params.items() if k != 'gun'}
+    else:
+        params_with_day = {}
+    base_params = {k: v for k, v in params_with_day.items() if k != 'fiyat'}
+    filtered_items = filter_overview_items(
+        last_items, reviews, params, watch=(watch if (watch is not None and not watch_broken) else None)
+    )
+    has_filters = any(params.get(k) for k in ('sirket', 'onem', 'kontrol', 'takip')) or (
+        bool(selected_day) and bool(days) and selected_day != days[0]
+    )
+
+    body = [chat.NAV, '<div class="dashboard">']
+    if selected_day:
+        is_latest = selected_day == days[0]
+        day_prefix = 'Son kayıtlı sabah listesi' if is_latest else 'Kayıtlı sabah listesi'
+        day_line = f'<p class="dash-date">{day_prefix} · <a href="/day/{e(selected_day)}">{e(tr_day_full(selected_day))}</a></p>'
+    else:
+        day_line = '<p class="dash-date">Kayıtlı sabah listesi yok</p>'
+    body.append(
+        '<div class="dash-head"><div><div class="eyebrow">KAP Yeni İş İlişkileri</div>'
+        f'<div class="dash-title"><h1>Finansal genel bakış</h1>{day_line}</div></div>'
+        + (f'<a class="btn-sec" href="/day/{e(selected_day)}">Günün tam listesi →</a>' if selected_day else '')
+        + '</div>'
+    )
+
+    if not selected_day:
+        body.append('<div class="empty-box"><p>Kayıtlı sabah listesi yok.</p></div>')
+    else:
+        total_day = len(last_items)
+        high_day = sum(1 for i in last_items if i['importance']['level'] == 'high')
+        pending_day = sum(1 for i in last_items if i['importance']['needs_review'] and i['news_id'] not in reviews)
+        body.append(
+            '<section aria-label="Günlük özet göstergeleri"><div class="kpi-grid">'
+            f'<div class="kpi-card"><b>{total_day}</b><span>Bildirim</span></div>'
+            f'<div class="kpi-card warn"><b>{high_day}</b><span>Yüksek önem</span></div>'
+            f'<div class="kpi-card flag"><b>{pending_day}</b><span>Analist kontrolü bekleyen</span></div>'
+            f'</div><p class="muted kpi-scope">Seçili günün filtrelenmemiş özeti ({e(tr_day_full(selected_day))}).</p></section>'
+        )
+
+        # Section 3: Featured transactions (top 3 of filtered_items in priority order)
+        featured = filtered_items[:3]
+        if featured:
+            if len(featured) == 1:
+                hero_inner = _render_featured_card(featured[0], selected_day, reviews, base_params, 'hero-full')
+            elif len(featured) == 2:
+                hero_inner = _render_featured_card(
+                    featured[0], selected_day, reviews, base_params, 'hero-half'
+                ) + _render_featured_card(featured[1], selected_day, reviews, base_params, 'hero-half', compact=True)
+            else:
+                lead = _render_featured_card(featured[0], selected_day, reviews, base_params, 'hero-lead')
+                side = (
+                    '<div class="hero-stack">'
+                    + _render_featured_card(featured[1], selected_day, reviews, base_params, '', compact=True)
+                    + _render_featured_card(featured[2], selected_day, reviews, base_params, '', compact=True)
+                    + '</div>'
+                )
+                hero_inner = lead + side
+            body.append(f'<section><h2>Öne çıkan işlemler</h2><div class="hero-grid">{hero_inner}</div></section>')
+        else:
+            body.append(
+                '<section><h2>Öne çıkan işlemler</h2><div class="empty-box">'
+                '<p>Seçili filtrelere uyan öne çıkan bildirim yok.</p>'
+                + ('<a class="btn-sec" href="/genel">Filtreleri temizle</a>' if has_filters else '')
+                + '</div></section>'
+            )
+
+        # Section 4: Filter form + filtered disclosure list
+        day_opts = ''.join(
+            f'<option value="{e(d)}"{" selected" if d == selected_day else ""}>{e(tr_day_full(d))} ({stats[d]["n"]})</option>'
+            for d in days
+        )
+        onem_opts = ''.join(
+            f'<option value="{k}"{" selected" if params.get("onem") == k else ""}>{lbl}</option>'
+            for k, lbl in (('', 'Tümü'), ('high', 'Yüksek'), ('medium', 'Orta'), ('low', 'Düşük'))
+        )
+        kontrol_opts = ''.join(
+            f'<option value="{k}"{" selected" if params.get("kontrol") == k else ""}>{lbl}</option>'
+            for k, lbl in (
+                ('', 'Tümü'),
+                ('clean', 'Uyarı yok'),
+                ('pending', 'Kontrol bekliyor'),
+                ('confirmed', 'Analist doğruladı'),
+                ('rejected', 'Çıkarım hatalı'),
             )
         )
-        body += [
-            f'<h2>Son sabah listesi · <a href="/day/{e(last)}">{e(tr_day(last))}</a></h2><div class="tiles">{tiles}</div>',
-            '<h2>Öncelikli bildirimler</h2>'
-            + (
-                look_first_box(last_items, reviews, base=f'/day/{last}')
-                or '<p class="muted">Son listede önce bakılacak bildirim yok.</p>'
-            ),
-        ]
-    watch_on = watch is not None or watch_broken
-    if watch_on:
-        body.append('<h2>Takip ettiklerin</h2>')
-        if watch_broken:
-            body.append(f'<div class="card flag">{e(watchlist.MESSAGES["broken"])}</div>')
+        takip_field = (
+            '<div class="filter-field"><label class="filter-check" for="f-takip">'
+            f'<input id="f-takip" type="checkbox" name="takip" value="1"{" checked" if params.get("takip") == "1" else ""}>'
+            'Yalnızca takibimdekiler</label></div>'
+        )
+        body.append(
+            '<section><h2>Bildirimleri incele</h2>'
+            '<form class="filter-form" method="get" action="/genel">'
+            f'<div class="filter-field"><label for="f-gun">Tarih</label><select id="f-gun" name="gun">{day_opts}</select></div>'
+            f'<div class="filter-field"><label for="f-sirket">Şirket kodu</label>'
+            f'<input id="f-sirket" type="text" name="sirket" maxlength="10" value="{e(params.get("sirket", ""))}" placeholder="Örn. SVN1"></div>'
+            f'<div class="filter-field"><label for="f-onem">Finansal önem</label><select id="f-onem" name="onem">{onem_opts}</select></div>'
+            f'<div class="filter-field"><label for="f-kontrol">Kontrol durumu</label><select id="f-kontrol" name="kontrol">{kontrol_opts}</select></div>'
+            f'{takip_field}'
+            '<div class="filter-actions"><button type="submit">Uygula</button>'
+            '<a class="btn-sec" href="/genel">Filtreleri temizle</a></div></form>'
+            f'<h3>{len(filtered_items)} / {total_day} bildirim · {e(tr_day_full(selected_day))}</h3>'
+        )
+        sel_pid = price_item['news_id'] if price_item else None
+        if filtered_items:
+            body.append(
+                '<div class="result-list">'
+                + ''.join(
+                    _render_result_item(i, selected_day, reviews, base_params, selected_price_id=sel_pid)
+                    for i in filtered_items
+                )
+                + '</div></section>'
+            )
         else:
-            from kap_triage.analysis.morning import LEVEL_TR
-            from kap_triage.assistant.names import company_label
+            body.append(
+                '<div class="empty-box"><p>Seçili filtrelere uyan bildirim bulunamadı.</p>'
+                '<a class="btn-sec" href="/genel">Filtreleri temizle</a></div></section>'
+            )
 
+        # Section 5: Market reaction + distribution + density + revenue comparison
+        if price_item:
+            p_head = f'Hisse ve XU100 · {e(price_item["symbol"])} ({e(company_label(price_item["symbol"], short=True))})'
+            if price_html:
+                p_body = price_html
+            else:
+                p_body = f'<div class="empty-box"><p>{e(price_note or "Fiyat grafiği şu an gösterilemiyor.")}</p></div>'
+        else:
+            p_head = 'Hisse ve XU100'
+            quick_links = ''
+            if filtered_items:
+                top_it = filtered_items[0]
+                quick_links = (
+                    f'<p><a class="btn-sec" href="{e(_price_url(base_params, top_it["news_id"]))}">'
+                    f'{e(top_it["symbol"])} fiyat grafiğini aç</a></p>'
+                )
+            p_body = (
+                '<div class="empty-box"><p>Bir bildirimin <b>Fiyat grafiğini aç</b> bağlantısını seçerek '
+                f'hisse ve XU100 kapanış karşılaştırmasını görün.</p>{quick_links}</div>'
+            )
+
+        scoped_days = {d: stats[d] for d in sorted(stats) if d <= selected_day}
+        density_card = (
+            '<div class="dash-card span-6"><h2>Bildirim yoğunluğu</h2>'
+            f'{column_chart(stats, end_day=selected_day)}'
+            f'<details class="chart-table"><summary>Bütün günler · sayısal tablo ({len(scoped_days)} gün)</summary>'
+            f'{days_table(scoped_days)}</details></div>'
+        )
+        body.append(
+            '<section><div class="dash-grid">'
+            f'<div class="dash-card span-8" id="piyasa"><h2>{p_head}</h2>{p_body}</div>'
+            f'{control_donut_html(filtered_items, reviews)}'
+            f'{density_card}'
+            f'{revenue_bars_html(filtered_items, reviews)}'
+            '</div></section>'
+        )
+
+    # Optional watchlist management section (kept compatible with /takip POST and existing tests)
+    if watch_on:
+        wparts = ['<section class="dash-card"><h2>Takip ettiklerin</h2>']
+        if watch_broken:
+            wparts.append(f'<div class="card flag">{e(watchlist.MESSAGES["broken"])}</div>')
+        else:
             msg = takip_message(query)
             if msg:
-                body.append(msg)
+                wparts.append(msg)
             wset = set(watch)
             hits = [i for i in last_items if i['symbol'] in wset]
-            if hits and days:
+            if hits and selected_day:
                 hrows = ''.join(
-                    f'<li><a href="/day/{e(last)}#c{e(i["news_id"])}"><b>{e(company_label(i["symbol"], short=True))}</b></a> '
+                    f'<li><a href="/day/{e(selected_day)}#c{e(i["news_id"])}"><b>{e(company_label(i["symbol"], short=True))}</b></a> '
                     f'<span class="muted">{e(i["symbol"])} · {e(LEVEL_TR.get(i["importance"]["level"], i["importance"]["level"]))}</span></li>'
                     for i in hits
                 )
-                body.append(f'<div class="card"><b>Son listede ({len(hits)})</b><ul>{hrows}</ul></div>')
+                wparts.append(f'<div class="card"><b>Son listede ({len(hits)})</b><ul>{hrows}</ul></div>')
             else:
-                body.append('<p class="muted">Son listede takip ettiğin şirketlerden bildirim yok.</p>')
+                wparts.append('<p class="muted">Son listede takip ettiğin şirketlerden bildirim yok.</p>')
             if watch:
                 chips = ''.join(
                     f'<li><b>{e(company_label(s, short=True))}</b> <span class="muted">{e(s)}</span>'
@@ -849,26 +1573,20 @@ def render_overview(stats, last_items, reviews, rows, rstats, watch=None, watch_
                     f'<button>Çıkar</button></form></li>'
                     for s in watch
                 )
-                body.append(f'<ul>{chips}</ul>')
+                wparts.append(f'<ul>{chips}</ul>')
             else:
-                body.append('<p class="muted">Takip listesi boş.</p>')
-            # maxlength is a convenience only: a POST can send anything, watchlist.normalize decides on the server
-            body.append(
+                wparts.append('<p class="muted">Takip listesi boş.</p>')
+            wparts.append(
                 '<form method="post" action="/takip" class="wadd">'
                 '<input type="text" name="symbol" maxlength="6" placeholder="Şirket kodu (ör. ASELS)" required> '
                 '<input type="hidden" name="action" value="add">'
                 '<input type="hidden" name="back" value="/genel">'
                 '<button>Takibe al</button></form>'
             )
-    if days:
-        recent = sorted(stats)[-CHART_DAYS:]
-        body += [
-            '<h2>Son günler</h2>',
-            f'<p class="muted">Son {len(recent)} listede {sum(stats[d]["n"] for d in recent)} bildirim; '
-            f'{sum(stats[d]["flagged"] for d in recent)} tanesi "kontrol et" ile analiste gönderildi.</p>',
-            column_chart(stats),
-            '<h2>Bütün günler</h2>' + days_table(stats),
-        ]
+        wparts.append('</section>')
+        body.append(''.join(wparts))
+
+    # Section 6: Analizin Arkasında — Meraklısına (collapsible <details>)
     body += [
         '<details class="analysis-notes"><summary>Analizin Arkasında — Meraklısına</summary>',
         '<p>Bildirimler gece işlenir ve sabah önem sırasına göre sunulur. Kontrol için işaretlenen çıkarımları '
@@ -879,9 +1597,11 @@ def render_overview(stats, last_items, reviews, rows, rstats, watch=None, watch_
         + '<p><a href="/kontroller">Bütün kararlar →</a></p>',
         '<h2>Ölçülmüş güvenilirlik</h2>'
         + f'<div class="tiles">{reliability.tiles_html(3)}</div>'
+        + no_llm_comparison_html()
         + '<p><a href="/guvenilirlik">Bütün sonuçlar ve grafikler →</a></p></details>',
+        '</div>',
     ]
-    return page('Genel bakış', ''.join(body), OVERVIEW_CSS + (OV_WATCH_CSS if watch_on else ''))
+    return page('Finansal genel bakış', ''.join(body), OVERVIEW_CSS + (OV_WATCH_CSS if watch_on else ''))
 
 
 def load_day(day):
@@ -894,6 +1614,9 @@ def theme_back(referer):
     """Where the theme switch returns: a local page of this panel, never another site (a "//host" path is one)."""
     ref = urlparse(referer or '')
     if ref.hostname in LOCAL_NAMES and ref.path.startswith('/') and not ref.path.startswith('//'):
+        if ref.path == '/genel':
+            q = encode_overview_query(parse_overview_params(ref.query))
+            return '/genel' + (f'?{q}' if q else '')
         return ref.path + ('?' + ref.query if ref.query and ref.path == '/form' else '')
     return '/'
 

@@ -288,20 +288,25 @@ def test_panel():
     assert 'Henüz kontrol kararı yok' in render_reviews([], {})
     ov = render_overview(dstats, items, {}, rows, rs)
     headings = (
-        '<h2>Son sabah listesi',
-        '<h2>Öncelikli bildirimler</h2>',
-        '<h2>Son günler</h2>',
-        '<h2>Bütün günler</h2>',
+        '<h1>Finansal genel bakış</h1>',
+        '<h2>Öne çıkan işlemler</h2>',
+        '<h2>Bildirimleri incele</h2>',
+        '<h2>Hisse ve XU100</h2>',
+        '<h2>Kontrol durumu</h2>',
+        '<h2>Bildirim yoğunluğu</h2>',
+        '<h2>Yıllık ciroya oran karşılaştırması</h2>',
         '<summary>Analizin Arkasında — Meraklısına</summary>',
         '<h2>Kontrol kararları</h2>',
         '<h2>Ölçülmüş güvenilirlik</h2>',
     )
     positions = [ov.index(heading) for heading in headings]
     assert positions == sorted(positions)
-    assert 'href="/day/2026-11-10"' in ov and 'href="/day/2026-11-10#c1"' in ov
-    assert 'href="/kontroller"' in ov and 'href="/guvenilirlik"' in ov and ov.count('<div class="tile">') == 7
+    assert 'href="/day/2026-11-10"' in ov and 'href="/day/2026-11-10#s1"' in ov
+    assert 'href="/kontroller"' in ov and 'href="/guvenilirlik"' in ov
+    assert ov.count('<div class="kpi-card') == 3 and ov.count('<div class="tile">') == 3
+    assert '25/100' in ov and '23/100' in ov and '1/100' in ov
     empty = render_overview({}, [], {}, [], {})
-    assert 'Kayıtlı sabah listesi yok' in empty and '<h2>Bütün günler</h2>' not in empty
+    assert 'Kayıtlı sabah listesi yok' in empty and '<h2>Bildirimleri incele</h2>' not in empty
     assert (
         '.cols{' not in render_index([]) and not reads_db('/genel') and not reads_db('/kontroller')
     )  # other pages: no chart CSS
@@ -405,3 +410,149 @@ def test_panel():
         ].startswith('Gece')
     finally:
         chat.WINDOW_GUARD = saved_guard
+
+
+def test_phase1b_overview_financial_and_sources():
+    svn1 = {
+        'news_id': '101',
+        'symbol': 'SVN1',
+        'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-101',
+        'published_at': '2026-11-02 09:12:00',
+        'amount': 38500000.0,
+        'currency': 'USD',
+        'event_type': 'contract',
+        'is_revision': False,
+        'importance': {
+            'score': 5,
+            'level': 'high',
+            'kind': 'new',
+            'amount_try': 38500000.0 * 42.1,
+            'needs_review': False,
+            'needs_review_reasons': [],
+            'reasons': [
+                {'code': 'size_vs_revenue', 'ratio': 0.1801, 'source': 'own', 'points': 3},
+                {'code': 'foreign_currency', 'currency': 'USD', 'points': 1},
+                {'code': 'long_contract', 'years': 3.0, 'points': 1},
+            ],
+        },
+        'reaction': {'status': 'ok', 't0': '2026-11-02', 'ar0': 0.085, 'z0': 3.4, 'possible_split': False},
+    }
+    enr2 = {
+        'news_id': '102',
+        'symbol': 'ENR2',
+        'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-102',
+        'published_at': '2026-11-02 11:00:00',
+        'amount': 150000000.0,
+        'previous_amount': 120000000.0,
+        'currency': 'TRY',
+        'event_type': 'contract',
+        'is_revision': True,
+        'importance': {
+            'score': 2,
+            'level': 'medium',
+            'kind': 'revision',
+            'amount_try': 150000000.0,
+            'needs_review': False,
+            'needs_review_reasons': [],
+            'reasons': [
+                {'code': 'revision', 'points': 0},
+                {'code': 'size_vs_revenue', 'ratio': 0.0167, 'source': 'december', 'points': 1},
+            ],
+        },
+        'reaction': {'status': 'short_history', 't0': '2026-11-02', 'ar0': -0.012, 'z0': None},
+    }
+    sgl1_pending = {
+        'news_id': '103',
+        'symbol': 'SGL1',
+        'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-103',
+        'published_at': '2026-11-02 12:00:00',
+        'amount': 840000000.0,
+        'currency': 'TRY',
+        'event_type': 'tender',
+        'is_revision': False,
+        'importance': {
+            'score': 3,
+            'level': 'medium',
+            'kind': 'new',
+            'amount_try': 840000000.0,
+            'needs_review': True,
+            'needs_review_reasons': ['amount_vs_matriks', 'amount_from_instruction'],
+            'reasons': [{'code': 'size_vs_revenue', 'ratio': 0.45, 'source': 'own', 'points': 3}],
+        },
+        'reaction': {'status': 'too_early'},
+    }
+    no_amt = {
+        'news_id': '104',
+        'symbol': 'BLS2',
+        'kap_url': 'javascript:alert(1)',
+        'published_at': '2026-11-02 13:00:00',
+        'amount': None,
+        'currency': None,
+        'event_type': 'order',
+        'is_revision': False,
+        'importance': {
+            'score': 0,
+            'level': 'low',
+            'kind': 'new',
+            'amount_try': None,
+            'needs_review': True,
+            'needs_review_reasons': ['run_error'],
+            'reasons': [{'code': 'no_amount', 'points': 0}],
+        },
+        'reaction': {'status': 'no_symbol_bars'},
+    }
+    items = [svn1, enr2, sgl1_pending, no_amt]
+    reviews = {
+        '104': {'news_id': '104', 'day': '2026-11-02', 'decision': 'reject', 'note': 'hatalı', 'at': '2026-11-03T09:00:00'}
+    }
+    stats_map = {'2026-11-02': day_counts(items, reviews)}
+    ov = render_overview(stats_map, items, reviews, [], {}, selected_day='2026-11-02')
+
+    # Financial accuracy on SVN1 and ENR2
+    assert '38,5 milyon USD' in ov and '%18,0' in ov and 'İlgili bilanço' in ov
+    assert '150 milyon TL' in ov and '30 milyon TL' in ov and '%1,7' in ov and 'Revizyon artışı / yıllık ciro' in ov
+    assert 'Son yıl sonu bilançosu' in ov
+    # Distinct KPIs: 4 total, 1 high importance (SVN1 only), 1 pending analyst review (SGL1 only; 104 is reviewed)
+    assert '<b>4</b><span>Bildirim</span>' in ov
+    assert '<b>1</b><span>Yüksek önem</span>' in ov
+    assert '<b>1</b><span>Analist kontrolü bekleyen</span>' in ov
+    # Verification states + reaction formatting + missing amount states
+    assert 'Uyarı yok' in ov and 'Kontrol bekliyor' in ov and 'Çıkarım hatalı' in ov
+    assert 'Kontrol bekleyen çıkarım' in ov and 'Tutar çıkarılamadı' in ov and 'Ciro oranı hesaplanamadı' in ov
+    import html as _html
+
+    assert _html.escape("Tepki günü XU100'e göre fark: +8,5 yüzde puan") in ov
+    assert _html.escape("Tepki günü XU100'e göre fark: -1,2 yüzde puan") in ov
+    assert 'Tepki günü henüz oluşmadı' in ov
+    # Revenue comparison bars: only SVN1 eligible (ENR2 is revision, SGL1 pending, BLS2 rejected/no ratio)
+    assert 'Dahil edilen: 1 / 1 uygun yeni işlem' in ov
+    # Donut total equals filtered item count (4)
+    assert 'Filtrelenmiş 4 bildirimin doğrulama dağılımı' in ov
+    # Direct source links to /day/2026-11-02#s{news_id}
+    assert 'href="/day/2026-11-02#s101"' in ov and 'href="/day/2026-11-02#s102"' in ov
+
+    # Day page source section: sample URL uses Örnek kaynak + local #s anchor (no external kap.org.tr/tr/Bildirim/ornek- link)
+    day_html = render_day(
+        '2026-11-02',
+        [svn1, sgl1_pending, no_amt],
+        {},
+        {},
+        reviews,
+        sources={'101': ('38.500.000 USD bedelli sözleşme.', [(0, 10)]), '103': (None, [])},
+    )
+    assert 'id="s101"' in day_html and 'id="c101"' in day_html and 'id="r103"' in day_html
+    assert 'Örnek kaynak' in day_html and 'href="#s101"' in day_html
+    assert 'href="https://www.kap.org.tr/tr/Bildirim/ornek-101"' not in day_html
+    assert 'tutar metinde aynen geçmiyor' in day_html
+    assert 'analist doğrulamasından ayrıdır' in day_html
+    assert 'href="javascript' not in day_html
+    # Unread source (source=None for item with amount) is distinct from unmatched source
+    unread_html = render_item(svn1, '2026-11-02', None, source=None)
+    assert 'Kaynak metin okunamadı' in unread_html and 'aynen geçmiyor' not in unread_html
+
+    # theme_back preserves only allowlisted /genel parameters
+    assert (
+        theme_back('http://127.0.0.1:8765/genel?gun=2026-11-02&sirket=svn1&onem=high&bad=<script>&fiyat=101')
+        == '/genel?gun=2026-11-02&sirket=SVN1&onem=high&fiyat=101'
+    )
+    assert theme_back('http://127.0.0.1:8765/genel?onem=invalid&bad=1') == '/genel'
