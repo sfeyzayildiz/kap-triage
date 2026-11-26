@@ -53,7 +53,15 @@ def svg(stock, index, mark_i=None):
     y = lambda v: PAD + (hi - v) * (H - 2 * PAD) / (hi - lo)
     pts = lambda series: ' '.join(f'{x(i):.1f},{y(v):.1f}' for i, v in series)
     s_line = pts(list(enumerate(v for _, v in stock)))
-    i_line = pts([(i, idx[d]) for i, (d, _) in enumerate(stock) if d in idx])
+    segments, cur = [], []
+    for i, (d, _) in enumerate(stock):
+        if d in idx:
+            cur.append((i, idx[d]))
+        elif cur:
+            segments.append(cur)
+            cur = []
+    if cur:
+        segments.append(cur)
     parts = [
         f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Hisse ve XU100, bildirim öncesine göre">',
         f'<line x1="{PAD}" x2="{W - PAD}" y1="{y(100):.1f}" y2="{y(100):.1f}" style="stroke:var(--line);stroke-width:1"/>',
@@ -63,9 +71,14 @@ def svg(stock, index, mark_i=None):
             f'<line x1="{x(mark_i):.1f}" x2="{x(mark_i):.1f}" y1="{PAD}" y2="{H - PAD}" '
             'style="stroke:var(--amber);stroke-width:1.5;stroke-dasharray:3 3"/>'
         )
-    parts.append(
-        f'<polyline points="{i_line}" style="fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 3"/>'
-    )
+    for seg in segments:
+        if len(seg) >= 2:
+            parts.append(
+                f'<polyline points="{pts(seg)}" style="fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 3"/>'
+            )
+        else:
+            i, v = seg[0]
+            parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="2.2" style="fill:var(--muted)"/>')
     parts.append(f'<polyline points="{s_line}" style="fill:none;stroke:var(--accent);stroke-width:2.2"/>')
     parts.append('</svg>')
     return ''.join(parts)
@@ -93,15 +106,23 @@ def overview_series(stock, index, published_at):
     """Build common-base rebased stock & XU100 series around published_at; breaks XU100 on missing dates."""
     if len(stock) < 3 or not index:
         return {'status': 'no_bars'}
-    r = reaction_day(published_at, [d for d, _ in stock])
-    w = window(stock, r) if r else None
-    if not w:
-        return {'status': 'no_window', 'reaction_day': r}
+    idx_map = {d: c for d, c in index if c is not None and c > 0}
+    index_days = [d for d, c in index if c is not None and c > 0]
+    if not index_days:
+        return {'status': 'no_bars'}
+    r = reaction_day(published_at, index_days)
+    if r is None:
+        return {'status': 'no_window', 'reaction_day': None}
+    w = window(stock, r)
+    if not w or w[0][w[1]][0] != r:
+        return {'status': 'no_reaction_bar', 'reaction_day': r}
     pts, mark_i, _ = w
-    if mark_i <= 0:
+    r_idx = index_days.index(r)
+    if mark_i <= 0 or r_idx <= 0:
         return {'status': 'no_common_base', 'reaction_day': r}
     base_day, base_stock = pts[mark_i - 1]
-    idx_map = dict(index)
+    if base_day != index_days[r_idx - 1]:
+        return {'status': 'no_common_base', 'reaction_day': r, 'base_day': base_day}
     base_idx = idx_map.get(base_day)
     if not base_stock or base_stock <= 0 or not base_idx or base_idx <= 0:
         return {'status': 'no_common_base', 'reaction_day': r, 'base_day': base_day}
@@ -221,6 +242,8 @@ def overview_chart_html(con, symbol, published_at):
         return '', 'Bu bildirim için fiyat veya XU100 kapanış verisi bulunamadı.'
     if st == 'no_window':
         return '', 'Bildirim sonrası tepki günü henüz oluşmamış; fiyat grafiği üretilemedi.'
+    if st == 'no_reaction_bar':
+        return '', f'Tepki günü ({_full_date(data["reaction_day"])}) için hisse kapanış verisi bulunamadı.'
     if st == 'no_common_base':
         return '', 'Tepki öncesi kapanışta hisse ve XU100 için ortak taban tarihi bulunamadı.'
     if st == 'insufficient_common':
@@ -294,23 +317,60 @@ def chart_html(con, symbol, published_at=None, marks=()):
     stock, index = series.get(symbol, []), series.get(INDEX, [])
     if len(stock) < 3:
         return ''
+    idx_map = {d: c for d, c in index if c is not None and c > 0}
+    index_days = [d for d, c in index if c is not None and c > 0]
     if published_at is not None:
-        r = reaction_day(published_at, [d for d, _ in stock])
-        w = window(stock, r) if r else None
-        if not w:
+        if not index_days:
+            return (
+                f'<figure class="chart"><figcaption class="muted">{e(symbol)} ile XU100 karşılaştırması yapılamadı: '
+                'XU100 seans verisi eksik.</figcaption></figure>'
+            )
+        r = reaction_day(published_at, index_days)
+        if r is None:
             return ''
+        w = window(stock, r)
+        if not w or w[0][w[1]][0] != r:
+            return (
+                f'<figure class="chart"><figcaption class="muted">{e(symbol)} için tepki günü ({e(str(r))}) '
+                'kapanış verisi eksik.</figcaption></figure>'
+            )
         pts, mark_i, base = w
-        ib = dict(index).get(pts[mark_i - 1][0] if mark_i > 0 else pts[0][0])  # index close on the same base day
+        r_idx = index_days.index(r)
+        if mark_i <= 0 or r_idx <= 0:
+            return (
+                f'<figure class="chart"><figcaption class="muted">{e(symbol)} ile XU100 karşılaştırması yapılamadı: '
+                'tepki öncesi ortak başlangıç seansı verisi eksik.</figcaption></figure>'
+            )
+        base_day = pts[mark_i - 1][0]
+        if base_day != index_days[r_idx - 1]:
+            return (
+                f'<figure class="chart"><figcaption class="muted">{e(symbol)} ile XU100 karşılaştırması yapılamadı: '
+                f'başlangıç seansı ({e(str(index_days[r_idx - 1]))}) verisi eksik.</figcaption></figure>'
+            )
         cap = f'bildirimden önceki kapanış = 100 · turuncu çizgi: tepki günü {r}'
     else:
         pts, mark_i = stock[-RECENT:], None
-        base = pts[0][1]
-        ib = dict(index).get(pts[0][0])
+        base_day, base = pts[0]
         cap = f'son {len(pts)} işlem günü, ilk gün = 100'
-    if not ib:
-        return ''
+    ib = idx_map.get(base_day)
+    if not base or base <= 0 or not ib:
+        return (
+            f'<figure class="chart"><figcaption class="muted">{e(symbol)} ile XU100 karşılaştırması yapılamadı: '
+            f'başlangıç seansı ({e(str(base_day))}) verisi eksik.</figcaption></figure>'
+        )
     s = rebase(pts, base)
-    ix = rebase([(d, c) for d, c in index if pts[0][0] <= d <= pts[-1][0]], ib)
+    s_map = dict(s)
+    ix = rebase([(d, idx_map[d]) for d, _ in pts if d in idx_map], ib)
+    ix_map = dict(ix)
+    common_days = [d for d, _ in pts if d in ix_map]
+    if len(common_days) < 2:
+        return (
+            f'<figure class="chart"><figcaption class="muted">{e(symbol)} ile XU100 karşılaştırması yapılamadı: '
+            'ortak işlem seansı verisi eksik.</figcaption></figure>'
+        )
+    last_common = common_days[-1]
+    if len(common_days) < len(pts):
+        cap += f' · eksik XU100 seansı var, ortak bitiş {last_common}'
     out = svg(s, ix, mark_i)
     if marks:
         days = [d for d, _ in pts]
@@ -330,8 +390,8 @@ def chart_html(con, symbol, published_at=None, marks=()):
     )
     return (
         f'<figure class="chart">{out}<figcaption class="muted">'
-        f'<span class="k s">━</span> {e(symbol)} {tr_pct(s[-1][1] - 100)} · <span class="k i">┅</span> XU100 '
-        f'{tr_pct(ix[-1][1] - 100) if ix else "-"} ({e(cap)}).{e(warn)}</figcaption></figure>'
+        f'<span class="k s">━</span> {e(symbol)} {tr_pct(s_map[last_common] - 100)} · <span class="k i">┅</span> XU100 '
+        f'{tr_pct(ix_map[last_common] - 100)} ({e(cap)}).{e(warn)}</figcaption></figure>'
     )
 
 
@@ -366,6 +426,8 @@ def chart_for_state(state, db=DB_PATH):
     con = duckdb.connect(db, read_only=True)
     try:
         if kind == 'why_moved':
+            if not state.get('day'):
+                return ''
             day = datetime.fromisoformat(state['day']).replace(hour=10)
             return chart_html(con, sym, day)
         marks = [

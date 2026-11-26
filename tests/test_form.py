@@ -92,3 +92,29 @@ def test_form():
         chart=lambda st: 1 / 0,
     )
     assert r['chart'] == '' and not r['error']  # a chart failure never hides the answer
+
+
+def test_form_empty_archive_none_dates(tmp_path, monkeypatch):
+    from kap_triage.settings import settings
+
+    monkeypatch.setattr(settings, 'data_dir', tmp_path)
+    empty_ctx = {'symbols': {'ASELS'}, 'last_disclosure': None, 'last_bar': None}
+    assert build_request({'type': 'morning', 'day': ''}, empty_ctx)[1] == 'Veritabanında henüz bildirim kaydı yok.'
+    s, err = build_request({'type': 'morning', 'day': '2026-11-12'}, empty_ctx)
+    assert err is None and s['day'] == '2026-11-12' and 'henüz toplanmış' in s['note']
+    assert build_request({'type': 'why_moved', 'symbol': 'ASELS', 'day': ''}, empty_ctx)[1] == (
+        'Veritabanında henüz fiyat verisi yok.'
+    )
+    assert build_request({'type': 'why_moved', 'symbol': 'ASELS', 'day': '2026-11-10'}, empty_ctx)[1] == (
+        'Veritabanında henüz fiyat verisi yok.'
+    )
+
+    # Guided form must NOT redirect an explicitly requested verified empty day (> last_disclosure) to an older day
+    (tmp_path / 'morning_2026-11-13.jsonl').write_text('', encoding='utf-8')
+    ctx_older = {'symbols': {'ASELS'}, 'last_disclosure': date(2026, 11, 12), 'last_bar': date(2026, 11, 12)}
+    s_saved, err_saved = build_request({'type': 'morning', 'day': '2026-11-13'}, ctx_older)
+    assert err_saved is None and s_saved['day'] == '2026-11-13' and s_saved['note'] is None
+    s_empty_db, err_empty_db = build_request({'type': 'morning', 'day': '2026-11-13'}, empty_ctx)
+    assert err_empty_db is None and s_empty_db['day'] == '2026-11-13' and s_empty_db['note'] is None
+    s_unsaved, err_unsaved = build_request({'type': 'morning', 'day': '2026-11-14'}, ctx_older)
+    assert err_unsaved is None and s_unsaved['day'] == '2026-11-12' and 'henüz toplanmadı' in s_unsaved['note']

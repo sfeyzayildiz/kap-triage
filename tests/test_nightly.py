@@ -167,3 +167,32 @@ def test_morning_job():
     assert run('2026-11-16', note, runner=lambda *a, **k: R(0, out), sealer=lambda d: ' | mühür abcd') and sent[-1][
         1
     ].endswith(' | mühür abcd')
+
+
+def test_nightly_morning_failure_exits_nonzero_and_istanbul_list_day(monkeypatch):
+    from datetime import timezone
+
+    # Aware UTC datetimes convert to Europe/Istanbul before selecting today vs yesterday
+    assert list_day(datetime(2026, 11, 12, 20, 45, tzinfo=timezone.utc)) == '2026-11-12'  # 23:45 Istanbul
+    assert list_day(datetime(2026, 11, 12, 21, 15, tzinfo=timezone.utc)) == '2026-11-12'  # 00:15 next day Istanbul
+    assert list_day(datetime(2026, 11, 13, 4, 30, tzinfo=timezone.utc)) == '2026-11-12'  # 07:30 Istanbul
+
+    # Collector OK + morning list failure -> non-zero exit status, no bogus 'KAP collector FAILED' alert
+    monkeypatch.setattr(nightly, 'pulled_today', Mock(return_value=None))
+    monkeypatch.setattr(nightly, 'wait_for_network', Mock())
+    monkeypatch.setattr(nightly, 'counts', Mock(return_value=(5, 10)))
+    monkeypatch.setattr(
+        nightly.subprocess, 'run', Mock(return_value=subprocess.CompletedProcess([], CollectionStatus.OK, '', ''))
+    )
+    notify = Mock()
+    morning = Mock(return_value=False)
+    monkeypatch.setattr(nightly, 'notify', notify)
+    monkeypatch.setattr(nightly, 'run_morning', morning)
+
+    with pytest.raises(SystemExit) as caught:
+        nightly.main()
+
+    assert caught.value.code == CollectionStatus.FAILED
+    morning.assert_called_once()
+    titles = [c.args[0] for c in notify.call_args_list]
+    assert 'KAP collector OK' in titles and 'KAP collector FAILED' not in titles

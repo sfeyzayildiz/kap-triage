@@ -173,21 +173,32 @@ def validate(route, question, ctx, names=None):
         day = date.fromisoformat(route['date']) if route.get('date') else None
     except ValueError:
         day = None
+    last_disc = ctx.get('last_disclosure')
     if intent == 'morning' and day is None:
-        day = ctx['last_disclosure']
-        note = f'Tarih verilmedi; veritabanındaki son bildirim günü kullanıldı ({day}).'
-    elif intent == 'morning' and ctx['last_disclosure'] and day > ctx['last_disclosure']:
-        note = (
-            f'{day} günün bildirimleri henüz toplanmadı (toplama her gece 23:43). '
-            f'Son toplanan gün gösteriliyor: {ctx["last_disclosure"]}.'
-        )
-        day = ctx['last_disclosure']
-    if intent == 'why_moved':
-        if day is None or day > ctx['last_bar']:
-            note = ' '.join(
-                filter(None, [note, f'Fiyat verisi {ctx["last_bar"]} tarihinde bitiyor; o gün kullanıldı.'])
+        if last_disc is not None:
+            day = last_disc
+            note = f'Tarih verilmedi; veritabanındaki son bildirim günü kullanıldı ({day}).'
+        else:
+            note = 'Veritabanında henüz bildirim kaydı yok.'
+    elif intent == 'morning' and last_disc is not None and day > last_disc:
+        from kap_triage.analysis.morning import load_saved
+
+        if load_saved(day) is None:
+            note = (
+                f'{day} günün bildirimleri henüz toplanmadı (toplama her gece 23:43). '
+                f'Son toplanan gün gösteriliyor: {last_disc}.'
             )
-            day = ctx['last_bar']
+            day = last_disc
+    if intent == 'why_moved':
+        last_bar = ctx.get('last_bar')
+        if last_bar is None:
+            note = ' '.join(filter(None, [note, 'Veritabanında henüz fiyat verisi yok.']))
+            day = None
+        elif day is None or day > last_bar:
+            note = ' '.join(
+                filter(None, [note, f'Fiyat verisi {last_bar} tarihinde bitiyor; o gün kullanıldı.'])
+            )
+            day = last_bar
     if intent in ('company', 'why_moved') and symbol is None:
         intent, note = 'unknown', 'Soruda veritabanında olan bir hisse kodu bulamadım (ör. ASELS).'
     query = route.get('query') or question
@@ -299,6 +310,8 @@ def tool_morning(state):
 
     if state.get('period'):
         return period_list(*state['period'])
+    if not state.get('day'):
+        return 'Veritabanında henüz bildirim kaydı yok; kayıtlı sabah listesi bulunamadı.\n'
     day = date.fromisoformat(state['day'])
     items = load_saved(day)
     con = duckdb.connect(DB_PATH, read_only=True)
@@ -306,8 +319,13 @@ def tool_morning(state):
         n = con.execute('SELECT count(*) FROM disclosures WHERE CAST(published_at AS DATE)=?', [day]).fetchall()[0][0]
     finally:
         con.close()
-    if n == 0:  # no disclosures that day (weekend, holiday): nothing to read, so no extraction and no index update
-        return render(str(day), [])
+    if n == 0:  # no disclosures that day: separate verified empty saved list from missing list
+        if items is not None:
+            return render(str(day), [])
+        return (
+            render(str(day), [])
+            + '\nNot: Bu gün için kayıtlı sabah listesi bulunamadı (eksik liste; doğrulanmış boş gün değil).\n'
+        )
     if items is None or len(items) != n:  # missing, or saved before that night's collection: built for this answer only
         items = enrich(extract_day(day))
         return (
@@ -364,13 +382,18 @@ def tool_why_moved(state):
     )
 
     sym = state['symbol']
+    if not state.get('day'):
+        return f'{sym} için fiyat verisi yok.\n'
     day = date.fromisoformat(state['day'])
     con = duckdb.connect(DB_PATH, read_only=True)
     try:
         series = load_closes(con, day - timedelta(days=150), day, [sym])
-        if sym not in series:
+        if sym not in series or INDEX not in series:
             return f'{sym} için fiyat verisi yok.\n'
         ar = abnormal(daily_returns(series[sym]), daily_returns(series[INDEX]))
+        index_days = {x for x, _ in series[INDEX]}
+        if day in index_days and day not in ar:
+            return f'{sym} için {day} tarihinde eşleşen seans fiyat verisi eksik.\n'
         days = [d for d in sorted(ar) if d <= day]
         if not days:
             return f'{sym} için {day} öncesinde fiyat verisi yok.\n'

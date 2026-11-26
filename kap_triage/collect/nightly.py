@@ -17,6 +17,7 @@ import subprocess
 import sys
 import traceback
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 import duckdb
 import requests
 from dotenv import load_dotenv
@@ -160,7 +161,8 @@ def collect_and_list():
     msg = f'{start}..{end}: +{after[0] - before[0]} new_business, +{after[1] - before[1]} disclosures'
     notify('KAP collector OK', msg)
     # morning list after a good collection; it sends its own alert and never raises
-    run_morning(list_day(datetime.now()), notify)
+    ok = run_morning(list_day(datetime.now(ISTANBUL)), notify)
+    return CollectionStatus.OK if ok else CollectionStatus.FAILED
 
 
 def main():
@@ -169,18 +171,21 @@ def main():
     except Exception:
         notify('KAP collector FAILED', FAILURE_HINT, 'high')
         raise  # keep the traceback in daily.log and a non-zero exit code
-    if status == CollectionStatus.PARTIAL:
+    if status not in (None, CollectionStatus.OK):
         raise SystemExit(status)
 
 
 # --- Morning list after the collection (never raises) ---------------------------
 
+ISTANBUL = ZoneInfo('Europe/Istanbul')
 SUMMARY_RE = re.compile(r'disclosures=(\d+) look_first=(\d+) flagged=(\d+) run_errors=(\d+)')
 TIMEOUT = 1800  # seconds; a busy day is about 3 min (docs/latency.md)
 
 
 def list_day(now):
     """The day to list: today for the normal 23:43 run; yesterday if launchd ran it after midnight (wake from sleep)."""
+    if now.tzinfo is not None:
+        now = now.astimezone(ISTANBUL)
     return (now.date() if now.hour >= 12 else now.date() - timedelta(days=1)).isoformat()
 
 

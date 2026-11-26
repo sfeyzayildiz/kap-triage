@@ -59,9 +59,20 @@ SAMPLE_BANNER = (
     'Başlamak için: <a href="/genel">Genel bakış</a>.</div>'
 )
 DECISIONS = {'confirm': 'Doğru (KAP metniyle kontrol ettim)', 'reject': 'Yanlış (çıkarım hatalı)'}
-DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
 KAP_RE = re.compile(r'^https://(www\.)?kap\.org\.tr/')
 SAMPLE_KAP_RE = re.compile(r'^https://(www\.)?kap\.org\.tr/tr/Bildirim/ornek-')
+
+
+def valid_day(value):
+    """True only for an exact YYYY-MM-DD real calendar date (no trailing newline, no impossible dates)."""
+    if not isinstance(value, str) or not DAY_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 e = lambda x: html.escape('' if x is None else str(x))
 
@@ -181,7 +192,7 @@ def record_review(news_id, day, decision, note, path=None, now=None, reasons=Non
 
 def available_days():
     days = [os.path.basename(p)[len('morning_') : -len('.jsonl')] for p in glob.glob(settings.path('morning_*.jsonl'))]
-    return sorted((d for d in days if DAY_RE.match(d)), reverse=True)
+    return sorted((d for d in days if valid_day(d)), reverse=True)
 
 
 def kap_link(url, news_id=None):
@@ -939,7 +950,7 @@ def parse_overview_params(query, valid_days=None):
     raw = parse_qs(query or '', keep_blank_values=False)
     out = {}
     gun = (raw.get('gun') or [''])[0].strip()
-    if gun and DAY_RE.fullmatch(gun) and (valid_days is None or gun in valid_days):
+    if gun and valid_day(gun) and (valid_days is None or gun in valid_days):
         out['gun'] = gun
     sirket = (raw.get('sirket') or [''])[0].strip().upper()
     if sirket and re.fullmatch(r'[A-Z0-9]{1,10}', sirket):
@@ -1610,37 +1621,70 @@ def load_day(day):
     return load_saved(day)
 
 
+THEME_STATIC_PATHS = {'/days', '/kontroller', '/themes', '/guvenilirlik', '/sistem', '/onay'}
+
+
+def _has_control_or_slash_risk(value):
+    return (
+        not isinstance(value, str)
+        or not value.isascii()
+        or '//' in value
+        or '\\' in value
+        or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value)
+    )
+
+
 def theme_back(referer):
-    """Where the theme switch returns: a local page of this panel, never another site (a "//host" path is one)."""
-    ref = urlparse(referer or '')
-    if ref.hostname in LOCAL_NAMES and ref.path.startswith('/') and not ref.path.startswith('//'):
-        if ref.path == '/genel':
-            q = encode_overview_query(parse_overview_params(ref.query))
-            return '/genel' + (f'?{q}' if q else '')
-        if ref.path == '/':
-            qs = parse_qs(ref.query)
-            keep = []
-            sc = (qs.get('senaryo') or [''])[0].strip().upper()
-            if sc in chat.SCENARIO_BY_CODE:
-                keep.append(('senaryo', sc))
-            sym = (qs.get('sirket') or [''])[0].strip().upper()
-            if sym and sym.isascii() and sym.isalnum() and len(sym) <= 8:
-                keep.append(('sirket', sym))
-            konu = ' '.join((qs.get('konu') or [''])[0].split())[:80]
-            if konu:
-                keep.append(('konu', konu))
-            q = urlencode(keep)
-            return '/' + (f'?{q}' if q else '')
-        if ref.path == '/kart':
-            qs = parse_qs(ref.query)
-            sc = (qs.get('senaryo') or [''])[0].strip().upper()
-            if sc in chat.SCENARIO_BY_CODE:
-                return f'/kart?{urlencode([("senaryo", sc)])}'
-            ornek = (qs.get('ornek') or [''])[0].strip()
-            if ornek.isascii() and ornek.isdigit():
-                return f'/kart?{urlencode([("ornek", ornek)])}'
-            return '/kart'
-        return ref.path + ('?' + ref.query if ref.query and ref.path == '/form' else '')
+    """Where the theme switch returns: an allowlisted local page of this panel, never another site or header risk."""
+    if not isinstance(referer, str) or not referer:
+        return '/'
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in referer):
+        return '/'
+    try:
+        ref = urlparse(referer)
+    except ValueError:
+        return '/'
+    if ref.scheme not in ('http', 'https') or ref.hostname not in LOCAL_NAMES:
+        return '/'
+    path = ref.path
+    if not path.startswith('/') or _has_control_or_slash_risk(path):
+        return '/'
+    if path == '/genel':
+        q = encode_overview_query(parse_overview_params(ref.query))
+        return '/genel' + (f'?{q}' if q else '')
+    if path == '/':
+        qs = parse_qs(ref.query)
+        keep = []
+        sc = (qs.get('senaryo') or [''])[0].strip().upper()
+        if sc in chat.SCENARIO_BY_CODE:
+            keep.append(('senaryo', sc))
+        sym = (qs.get('sirket') or [''])[0].strip().upper()
+        if sym and sym.isascii() and sym.isalnum() and len(sym) <= 8:
+            keep.append(('sirket', sym))
+        konu = ' '.join((qs.get('konu') or [''])[0].split())[:80]
+        if konu:
+            keep.append(('konu', konu))
+        q = urlencode(keep)
+        return '/' + (f'?{q}' if q else '')
+    if path == '/kart':
+        qs = parse_qs(ref.query)
+        sc = (qs.get('senaryo') or [''])[0].strip().upper()
+        if sc in chat.SCENARIO_BY_CODE:
+            return f'/kart?{urlencode([("senaryo", sc)])}'
+        ornek = (qs.get('ornek') or [''])[0].strip()
+        if ornek.isascii() and ornek.isdigit():
+            return f'/kart?{urlencode([("ornek", ornek)])}'
+        return '/kart'
+    if path == '/form':
+        kind = (parse_qs(ref.query).get('type') or [''])[0].strip()
+        return f'/form?{urlencode([("type", kind)])}' if kind in form.TYPES else '/form'
+    if path in THEME_STATIC_PATHS:
+        return path
+    if path.startswith('/day/') and valid_day(path[5:]):
+        only = (parse_qs(ref.query).get(FILTER_PARAM) or [''])[0] == '1'
+        return path + (f'?{FILTER_PARAM}=1' if only else '')
+    if path.startswith('/themes/') and valid_day(path[8:]):
+        return path
     return '/'
 
 
@@ -1657,19 +1701,22 @@ def host_ok(value):
 
 
 def safe_back(back):
-    """Where a watchlist POST returns: a local path of this panel, never another site or header injection.
-    ASCII only: http.server encodes headers as latin-1, so another character would drop the connection."""
-    if (
-        not isinstance(back, str)
-        or not back.isascii()
-        or not back.startswith('/')
-        or '//' in back
-        or '\\' in back
-        or '\r' in back
-        or '\n' in back
-    ):
+    """Where a watchlist POST returns: an allowlisted local path (/genel or /day/YYYY-MM-DD), ASCII only."""
+    if _has_control_or_slash_risk(back) or not back.startswith('/'):
         return '/genel'
-    return back
+    try:
+        u = urlparse(back)
+    except ValueError:
+        return '/genel'
+    if u.scheme or u.netloc:
+        return '/genel'
+    if u.path == '/genel':
+        q = encode_overview_query(parse_overview_params(u.query))
+        return '/genel' + (f'?{q}' if q else '')
+    if u.path.startswith('/day/') and valid_day(u.path[5:]):
+        only = (parse_qs(u.query).get(FILTER_PARAM) or [''])[0] == '1'
+        return u.path + (f'?{FILTER_PARAM}=1' if only else '')
+    return '/genel'
 
 
 def with_message(back, status):

@@ -43,13 +43,36 @@ def load_closes(con, start, end, symbols=None):
     return series
 
 
+class SessionReturns(dict):
+    """dict[date, float] of close-to-close returns, recording each return's start session."""
+
+    def __init__(self, returns=(), starts=None):
+        super().__init__(returns)
+        self.starts = dict(starts or {})
+
+
 def daily_returns(points):
-    return {d: c / p - 1 for (_, p), (d, c) in zip(points, points[1:])}
+    returns, starts = {}, {}
+    for (prev_d, p), (d, c) in zip(points, points[1:]):
+        if p is None or c is None or p <= 0 or c <= 0:
+            continue
+        returns[d] = c / p - 1
+        starts[d] = prev_d
+    return SessionReturns(returns, starts)
 
 
 def abnormal(stock, market):
-    """{date: (abnormal return, stock return)} on days both have a return."""
-    return {d: (r - market[d], r) for d, r in stock.items() if d in market}
+    """{date: (abnormal return, stock return)} on days both returns share the same start and end sessions."""
+    s_starts = getattr(stock, 'starts', None)
+    m_starts = getattr(market, 'starts', None)
+    out = {}
+    for d, r in stock.items():
+        if d not in market:
+            continue
+        if s_starts is not None and m_starts is not None and s_starts.get(d) != m_starts.get(d):
+            continue
+        out[d] = (r - market[d], r)
+    return out
 
 
 def reaction_day(published_at, trading_days):
@@ -144,25 +167,27 @@ def main():
             disc = con.execute(
                 'SELECT news_id,kap_url,symbol,published_at FROM disclosures ORDER BY published_at'
             ).fetchall()
-            first, last = disc[0][3].date(), disc[-1][3].date()
-            series = load_closes(con, first - timedelta(days=150), last + timedelta(days=10))
-            trading_days = [d for d, _ in series.get(INDEX, [])]
-            market = daily_returns(series.get(INDEX, []))
-            cache, rows = {}, []
-            for news_id, url, sym, published in disc:
-                if sym not in series:
-                    rows.append({'news_id': str(news_id), 'kap_url': url, 'symbol': sym, 'status': 'no_symbol_bars'})
-                    continue
-                if sym not in cache:
-                    cache[sym] = abnormal(daily_returns(series[sym]), market)
-                rows.append(
-                    {
-                        'news_id': str(news_id),
-                        'kap_url': url,
-                        'symbol': sym,
-                        **event_reaction(cache[sym], trading_days, published),
-                    }
-                )
+            rows = []
+            if disc:
+                first, last = disc[0][3].date(), disc[-1][3].date()
+                series = load_closes(con, first - timedelta(days=150), last + timedelta(days=10))
+                trading_days = [d for d, _ in series.get(INDEX, [])]
+                market = daily_returns(series.get(INDEX, []))
+                cache = {}
+                for news_id, url, sym, published in disc:
+                    if sym not in series:
+                        rows.append({'news_id': str(news_id), 'kap_url': url, 'symbol': sym, 'status': 'no_symbol_bars'})
+                        continue
+                    if sym not in cache:
+                        cache[sym] = abnormal(daily_returns(series[sym]), market)
+                    rows.append(
+                        {
+                            'news_id': str(news_id),
+                            'kap_url': url,
+                            'symbol': sym,
+                            **event_reaction(cache[sym], trading_days, published),
+                        }
+                    )
             out_path = settings.path('reactions.jsonl')
             status = {}
             for r in rows:

@@ -11,8 +11,11 @@ Usage:
 """
 
 import argparse
+import contextlib
 import json
 import os
+import secrets
+import stat
 from datetime import date, datetime, timedelta
 
 import duckdb
@@ -191,13 +194,93 @@ def enrich(results):
     return items
 
 
+def _existing_mode(path):
+    try:
+        return stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        return None
+
+
+def _stage_file(path, data, mode=None):
+    """Create a dot-prefixed temp file in path's directory, write & fsync.
+    mode=None matches open(path, 'w') (0o666 & ~umask); an existing mode is preserved without widening."""
+    parent = os.path.dirname(path) or '.'
+    os.makedirs(parent, exist_ok=True)
+    prefix = f'.{os.path.basename(path)}.'
+    create_mode = 0o666 if mode is None else 0o600
+    for _ in range(32):
+        tmp = os.path.join(parent, f'{prefix}{secrets.token_hex(8)}.tmp')
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, create_mode)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise RuntimeError(f'could not create temp file for {path}')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            if mode is not None:
+                os.fchmod(f.fileno(), mode)
+            os.fsync(f.fileno())
+        return tmp
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def save(day, items):
+    """Publish morning_<day>.md and .jsonl via same-dir staging + rollback on second-rename error.
+    Preserves existing file permissions; new files follow the process umask (matching open(..., 'w')).
+    Note: POSIX has no multi-file atomic rename; a hard crash/SIGKILL between the two os.replace calls
+    can still leave the pair temporarily skewed (neither file is ever half-written)."""
     out_path = settings.path(f'morning_{day}.md')
-    with open(out_path, 'w', encoding='utf-8') as f:
-        f.write(render(str(day), items))
-    with open(settings.path(f'morning_{day}.jsonl'), 'w', encoding='utf-8') as f:
-        for i in items:
-            f.write(json.dumps(i, ensure_ascii=False, default=str) + '\n')
+    jsonl_path = settings.path(f'morning_{day}.jsonl')
+    md_bytes = render(str(day), items).encode('utf-8')
+    jsonl_bytes = ''.join(json.dumps(i, ensure_ascii=False, default=str) + '\n' for i in items).encode('utf-8')
+
+    md_mode = _existing_mode(out_path)
+    jsonl_mode = _existing_mode(jsonl_path)
+    tmp_md = tmp_jsonl = bak_md = None
+    md_replaced = False
+    keep_backup = False
+    try:
+        tmp_md = _stage_file(out_path, md_bytes, mode=md_mode)
+        tmp_jsonl = _stage_file(jsonl_path, jsonl_bytes, mode=jsonl_mode)
+        if md_mode is not None:
+            with open(out_path, 'rb') as f:
+                bak_md = _stage_file(out_path, f.read(), mode=md_mode)
+        os.replace(tmp_md, out_path)
+        tmp_md = None
+        md_replaced = True
+        os.replace(tmp_jsonl, jsonl_path)
+        tmp_jsonl = None
+    except BaseException as exc:
+        if md_replaced:
+            if bak_md is not None:
+                try:
+                    os.replace(bak_md, out_path)
+                    bak_md = None
+                except OSError as rb_err:
+                    keep_backup = True
+                    rb_err.add_note(f'original error: {type(exc).__name__}: {exc}')
+                    rb_err.add_note(f'backup preserved: {os.path.basename(bak_md)}')
+                    raise
+            else:
+                try:
+                    os.unlink(out_path)
+                except OSError as rb_err:
+                    rb_err.add_note(f'original error: {type(exc).__name__}: {exc}')
+                    raise
+        raise
+    finally:
+        cleanup = (tmp_md, tmp_jsonl) if keep_backup else (tmp_md, tmp_jsonl, bak_md)
+        for p in cleanup:
+            if p is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(p)
     return out_path
 
 

@@ -48,7 +48,7 @@
       "typeVersion": 2,
       "position": [240, 100],
       "parameters": {
-        "jsCode": "// Webhook: ?day=YYYY-MM-DD; schedule: the latest saved morning list\nconst q = ($input.first().json.query) || {};\nconst day = /^\\d{4}-\\d{2}-\\d{2}$/.test(q.day || '') ? q.day : 'latest';\nreturn [{ json: { day } }];"
+        "jsCode": "// Webhook: ?day=YYYY-MM-DD; schedule: expected list day in Europe/Istanbul (never 'latest')\nconst input = $input.first().json || {};\nconst q = input.query || {};\nconst isValidDay = (s) => {\n  if (typeof s !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return false;\n  const [y, m, d] = s.split('-').map(Number);\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;\n};\nconst expectedListDay = (rawNow) => {\n  const now = rawNow ? new Date(rawNow) : new Date();\n  if (Number.isNaN(now.getTime())) throw new Error('Geçersiz tetikleme zamanı.');\n  const parts = Object.fromEntries(\n    new Intl.DateTimeFormat('en-CA', {\n      timeZone: 'Europe/Istanbul',\n      year: 'numeric',\n      month: '2-digit',\n      day: '2-digit',\n      hour: '2-digit',\n      hour12: false,\n    })\n      .formatToParts(now)\n      .map((p) => [p.type, p.value])\n  );\n  const y = Number(parts.year);\n  const m = Number(parts.month);\n  const d = Number(parts.day);\n  const hour = Number(parts.hour) % 24;\n  const target = new Date(Date.UTC(y, m - 1, hour >= 12 ? d : d - 1));\n  return target.toISOString().slice(0, 10);\n};\nlet day;\nif (q.day !== undefined && q.day !== '') {\n  if (!isValidDay(q.day)) throw new Error(`Geçersiz gün parametresi: ${q.day}`);\n  day = q.day;\n} else {\n  day = expectedListDay(input.timestamp);\n}\nreturn [{ json: { day, expectedDay: day, timezone: 'Europe/Istanbul' } }];"
       }
     },
     {
@@ -62,6 +62,16 @@
         "options": {
           "timeout": 30000
         }
+      }
+    },
+    {
+      "id": "b1f0c6a2-0010-4d6e-9a10-000000000010",
+      "name": "Günü doğrula",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 100],
+      "parameters": {
+        "jsCode": "// Verify the panel returned the exact expected list day; refuse stale or mismatched payloads\nconst expected = $('Hangi gün?').first().json.expectedDay;\nconst body = $input.first().json;\nif (!body || body.day !== expected) {\n  throw new Error(`Beklenen liste günü ${expected}, gelen ${body && body.day ? body.day : 'yok'}`);\n}\nif (!Array.isArray(body.desks)) {\n  throw new Error('Geçersiz masa listesi yanıtı.');\n}\nreturn [{ json: body }];"
       }
     },
     {
@@ -144,6 +154,9 @@
       "main": [[{ "node": "Panelden masa listesi", "type": "main", "index": 0 }]]
     },
     "Panelden masa listesi": {
+      "main": [[{ "node": "Günü doğrula", "type": "main", "index": 0 }]]
+    },
+    "Günü doğrula": {
       "main": [[{ "node": "Masa başına ayır", "type": "main", "index": 0 }]]
     },
     "Masa başına ayır": {

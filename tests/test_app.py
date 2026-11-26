@@ -307,3 +307,73 @@ def test_phase2b_research_and_text_analysis_screens(clean_data_dir, monkeypatch)
     assert r_th1.status_code == 303 and r_th1.headers['location'] == '/?senaryo=SGL1&sirket=SVN1'
     r_th2 = client.get('/tema', headers={'Referer': f'{LOCAL}/kart?senaryo=BLS3&evil=1'}, follow_redirects=False)
     assert r_th2.status_code == 303 and r_th2.headers['location'] == '/kart?senaryo=BLS3'
+
+
+def test_local_http_date_validation_and_safe_return_targets(clean_data_dir, monkeypatch):
+    from pathlib import Path
+
+    import kap_triage.web.panel as panel
+
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: False)
+    # Verified empty day (empty JSONL exists) vs missing day vs invalid calendar date
+    Path(clean_data_dir, 'morning_2026-11-01.jsonl').write_text('', encoding='utf-8')
+    # Stray invalid-date filename is ignored by available_days()
+    Path(clean_data_dir, 'morning_2026-02-30.jsonl').write_text('', encoding='utf-8')
+    assert panel.available_days() == ['2026-11-01']
+
+    assert client.get('/day/2026-11-01').status_code == 200
+    assert client.get('/api/v1/desks/2026-11-01', headers={'Host': 'panel:8765'}).json() == {
+        'day': '2026-11-01',
+        'desks': [],
+    }
+    assert client.get('/api/v1/desks/2026-11-02', headers={'Host': 'panel:8765'}).status_code == 404
+    # Existing /api/v1/desks/latest local integration still works
+    assert client.get('/api/v1/desks/latest', headers={'Host': 'panel:8765'}).json() == {
+        'day': '2026-11-01',
+        'desks': [],
+    }
+
+    # Impossible calendar dates and trailing newline are rejected cleanly
+    for bad_day in ('2026-02-30', '2026-13-01'):
+        assert client.get(f'/day/{bad_day}').status_code == 404
+        assert client.get(f'/api/v1/day/{bad_day}').status_code == 404
+        assert client.get(f'/api/v1/desks/{bad_day}').status_code == 404
+        assert client.post('/review', data={'day': bad_day, 'decision': 'confirm', 'news_id': '1'}).status_code == 400
+    assert (
+        client.post('/review', data={'day': '2026-11-01\n', 'decision': 'confirm', 'news_id': '1'}).status_code == 400
+    )
+
+    # Hardened theme_back: malformed Referer, backslash open-redirect, non-http scheme, /tema loop, bad date, bad form query
+    for bad_ref in (
+        'http://[bad',
+        f'{LOCAL}/\\evil.example',
+        'javascript://127.0.0.1/days',
+        f'{LOCAL}/tema',
+        f'{LOCAL}/day/2026-02-30',
+        f'{LOCAL}/unknown-path',
+    ):
+        r = client.get('/tema', headers={'Referer': bad_ref}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers['location'] == '/'
+    r_form = client.get('/tema', headers={'Referer': f'{LOCAL}/form?type=brief&evil=1'}, follow_redirects=False)
+    assert r_form.status_code == 303 and r_form.headers['location'] == '/form?type=brief'
+    r_bad_form = client.get('/tema', headers={'Referer': f'{LOCAL}/form?type=evil'}, follow_redirects=False)
+    assert r_bad_form.status_code == 303 and r_bad_form.headers['location'] == '/form'
+    r_sys = client.get('/tema', headers={'Referer': f'{LOCAL}/sistem'}, follow_redirects=False)
+    assert r_sys.status_code == 303 and r_sys.headers['location'] == '/sistem'
+
+    # Hardened safe_back on /takip POST: non-allowlisted paths, control chars, invalid dates -> /genel
+    for bad_back in ('/tema', '/day/2026-02-30', '/genel\x00', '/\tevil', '/api/v1/days'):
+        r_t = client.post(
+            '/takip', data={'action': 'add', 'symbol': 'SVN1', 'back': bad_back}, follow_redirects=False
+        )
+        assert r_t.status_code == 303 and r_t.headers['location'].startswith('/genel?')
+    r_day_back = client.post(
+        '/takip',
+        data={'action': 'remove', 'symbol': 'SVN1', 'back': '/day/2026-11-01?takip=1&evil=1'},
+        follow_redirects=False,
+    )
+    assert r_day_back.status_code == 303 and r_day_back.headers['location'] == '/day/2026-11-01?takip=1&takip_msg=removed'
+
+    # Non-http Origin is refused; missing Origin (curl/local) still works
+    assert client.post('/chat/clear', headers={'Origin': 'javascript://127.0.0.1'}, follow_redirects=False).status_code == 403
+    assert client.post('/chat/clear', follow_redirects=False).status_code == 303

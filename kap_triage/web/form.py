@@ -80,14 +80,30 @@ def build_request(form, ctx):
     except ValueError:
         return None, 'Tarih geçersiz.'
     note = None
+    last_disc = ctx.get('last_disclosure')
     if kind == 'morning':
-        if day is None or day > ctx['last_disclosure']:
-            note = None if day is None else f'{day} henüz toplanmadı; son toplanan gün gösteriliyor.'
-            day = ctx['last_disclosure']
+        saved_exists = False
+        if day is not None:
+            from kap_triage.analysis.morning import load_saved
+
+            saved_exists = load_saved(day) is not None
+        if last_disc is None:
+            if day is None:
+                return None, 'Veritabanında henüz bildirim kaydı yok.'
+            if not saved_exists:
+                note = 'Veritabanında henüz toplanmış bildirim kaydı yok.'
+        elif day is None:
+            day = last_disc
+        elif day > last_disc and not saved_exists:
+            note = f'{day} henüz toplanmadı; son toplanan gün gösteriliyor.'
+            day = last_disc
     elif kind == 'why_moved':
-        if day is None or day > ctx['last_bar']:
-            note = f'Fiyat verisi {ctx["last_bar"]} tarihinde bitiyor; o gün kullanıldı.'
-            day = ctx['last_bar']
+        last_bar = ctx.get('last_bar')
+        if last_bar is None:
+            return None, 'Veritabanında henüz fiyat verisi yok.'
+        if day is None or day > last_bar:
+            note = f'Fiyat verisi {last_bar} tarihinde bitiyor; o gün kullanıldı.'
+            day = last_bar
     elif kind == 'brief':
         day = None
     question = ' '.join(filter(None, [symbol, text])) or TYPES[kind][0]

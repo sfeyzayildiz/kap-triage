@@ -59,3 +59,26 @@ def test_price_moves():
     )
     assert [x['news_id'] for x in disclosures_before(con, 'AAA', date(2026, 3, 11))] == ['1']
     con.close()
+
+
+def test_abnormal_requires_matching_start_and_end_sessions():
+    d1, d2, d3, d4 = date(2026, 3, 2), date(2026, 3, 3), date(2026, 3, 4), date(2026, 3, 5)
+    # Stock missing d2: its d3 return spans d1->d3 while XU100 d3 return spans d2->d3 -> must NOT be compared
+    idx = [(d1, 100.0), (d2, 102.0), (d3, 105.0), (d4, 106.05)]
+    stock_gap = [(d1, 10.0), (d3, 11.0), (d4, 11.55)]
+    ar = abnormal(daily_returns(stock_gap), daily_returns(idx))
+    assert d3 not in ar and d4 in ar
+    assert abs(ar[d4][1] - 0.05) < 1e-9 and abs(ar[d4][0] - (0.05 - 0.01)) < 1e-9
+    # Event reaction on mismatched session d3 reports missing bar instead of a corrupted return
+    rx = event_reaction(ar, [d1, d2, d3, d4], datetime(2026, 3, 4, 10, 0))
+    assert rx == {'status': 'no_bar', 't0': str(d3)}
+
+    # Reverse: XU100 missing d2 -> d3 excluded, d4 included
+    idx_gap = [(d1, 100.0), (d3, 105.0), (d4, 106.05)]
+    stock_full = [(d1, 10.0), (d2, 10.5), (d3, 11.0), (d4, 11.55)]
+    ar_rev = abnormal(daily_returns(stock_full), daily_returns(idx_gap))
+    assert d3 not in ar_rev and d4 in ar_rev
+
+    # Non-positive closes are skipped cleanly without ZeroDivisionError
+    bad_ret = daily_returns([(d1, 0.0), (d2, 10.0), (d3, 11.0)])
+    assert d2 not in bad_ret and d3 in bad_ret and abs(bad_ret[d3] - 0.10) < 1e-9

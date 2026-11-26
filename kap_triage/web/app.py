@@ -10,7 +10,6 @@ Start: python main.py panel [--sample]   -> http://127.0.0.1:8765
 """
 
 import json
-import re
 from datetime import date, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -33,7 +32,6 @@ import kap_triage.web.watchlist as watchlist
 CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"  # no scripts, no outside resources
 HTML = 'text/html; charset=utf-8'
 JSON = 'application/json; charset=utf-8'
-DAY = r'\d{4}-\d{2}-\d{2}'
 MAX_FORM = 4096  # bytes: review, watchlist, chat and form posts are short
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # the API docs page would load outside scripts
@@ -96,11 +94,12 @@ async def read_form(request, limit):
 
 
 def origin_ok(origin):
-    """No Origin (same-site form, curl) or a local one; a malformed Origin is refused."""
+    """No Origin (same-site form, curl) or a local http(s) one; a malformed Origin is refused."""
     if not origin:
         return True
     try:
-        return urlparse(origin).hostname in panel.LOCAL_NAMES
+        u = urlparse(origin)
+        return u.scheme in ('http', 'https') and u.hostname in panel.LOCAL_NAMES
     except ValueError:
         return False
 
@@ -222,7 +221,7 @@ def overview(request: Request):
 
 @app.get('/day/{day}')
 def day_page(request: Request, day: str):
-    items = panel.load_day(day) if re.fullmatch(DAY, day) else None
+    items = panel.load_day(day) if panel.valid_day(day) else None
     if items is None:
         return page(request, 404, 'Yok', '<p>Bu gün için sabah listesi yok.</p>')
     from kap_triage.web.charts import charts_for_items
@@ -304,10 +303,7 @@ def themes_index(request: Request):
 @app.get('/themes/{week}')
 def theme_week(request: Request, week: str):
     out = themes.load_clusters()
-    try:
-        start = date.fromisoformat(week) if re.fullmatch(DAY, week) else None
-    except ValueError:
-        start = None
+    start = date.fromisoformat(week) if panel.valid_day(week) else None
     if out is None or start is None or themes.week_start(start) != start:
         return page(request, 404, 'Yok', '<p>Bu hafta yok (hafta pazartesi ile başlar).</p>')
     view = themes.week_view(out, start)
@@ -365,7 +361,7 @@ async def mail_decision(request: Request):
 async def review(request: Request):
     data = await read_form(request, MAX_FORM)
     day = data.get('day', '')
-    if not panel.DAY_RE.match(day) or data.get('decision') not in panel.DECISIONS or not data.get('news_id'):
+    if not panel.valid_day(day) or data.get('decision') not in panel.DECISIONS or not data.get('news_id'):
         return page(request, 400, 'Hata', '<p>Geçersiz istek.</p>')
     flagged = {i['news_id']: i for i in (panel.load_day(day) or []) if i['importance']['needs_review']}
     if data['news_id'] not in flagged:
@@ -500,7 +496,7 @@ def api_days(request: Request):
 
 @app.get('/api/v1/day/{day}')
 def api_day(request: Request, day: str):
-    items = panel.load_day(day) if re.fullmatch(DAY, day) else None
+    items = panel.load_day(day) if panel.valid_day(day) else None
     if items is None:
         return as_json(request, 404, {'error': 'no morning list', 'day': day})
     return as_json(request, 200, {'day': day, 'items': items})
@@ -512,7 +508,7 @@ def api_desks(request: Request, day: str):
     if day == 'latest':
         all_days = panel.available_days()
         day = all_days[0] if all_days else None
-    items = panel.load_day(day) if day and re.fullmatch(DAY, day) else None
+    items = panel.load_day(day) if day and panel.valid_day(day) else None
     if items is None:
         return as_json(request, 404, {'error': 'no morning list', 'day': day})
     return as_json(request, 200, desks.payload(day, items, panel.load_sectors(), panel.DESKS))

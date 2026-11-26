@@ -468,3 +468,43 @@ def test_empty_morning(monkeypatch):
         monkeypatch.setattr(morning, 'enrich', no_enrich)
         t = tool_morning({'day': '2031-01-04'})
     assert '0 bildirim' in t and 'Bugün yeni iş ilişkisi bildirimi yok.' in t and 'tek okumayla' not in t
+
+
+def test_empty_archive_none_dates_and_verified_empty_vs_missing_list(monkeypatch, tmp_path):
+    empty_ctx = {'symbols': {'ASELS'}, 'last_disclosure': None, 'last_bar': None, 'today': date(2026, 11, 14)}
+
+    # validate never crashes on None last_disclosure / last_bar and never prints 'None'
+    vm = validate({'intent': 'morning', 'symbol': None, 'date': None, 'query': None}, 'bugün', empty_ctx)
+    assert vm['day'] is None and 'None' not in (vm['note'] or '')
+    vm2 = validate({'intent': 'morning', 'symbol': None, 'date': '2026-11-12', 'query': None}, '12 Kasım', empty_ctx)
+    assert vm2['day'] == '2026-11-12'
+    vw = validate({'intent': 'why_moved', 'symbol': 'ASELS', 'date': None, 'query': None}, 'ASELS', empty_ctx)
+    assert vw['day'] is None and 'None' not in (vw['note'] or '')
+    vw2 = validate({'intent': 'why_moved', 'symbol': 'ASELS', 'date': '2026-11-12', 'query': None}, 'ASELS', empty_ctx)
+    assert vw2['day'] is None and 'fiyat verisi yok' in (vw2['note'] or '')
+
+    # tools handle day=None without TypeError
+    assert 'kayıtlı sabah listesi bulunamadı' in tool_morning({'day': None})
+    assert 'fiyat verisi yok' in agent.tool_why_moved({'symbol': 'ASELS', 'day': None})
+
+    # Distinguish verified empty day (saved empty morning_<day>.jsonl exists) vs missing list (no file)
+    db = str(tmp_path / 'empty.duckdb')
+    con = duckdb.connect(db)
+    con.execute('CREATE TABLE disclosures(published_at TIMESTAMP)')
+    con.close()
+    monkeypatch.setattr(agent, 'DB_PATH', db)
+    monkeypatch.setattr(morning, 'load_saved', lambda d: [] if str(d) == '2031-01-04' else None)
+
+    verified = tool_morning({'day': '2031-01-04'})
+    missing = tool_morning({'day': '2031-01-05'})
+    assert 'Bugün yeni iş ilişkisi bildirimi yok.' in verified
+    assert 'eksik liste' not in verified and 'kayıtlı sabah listesi bulunamadı' not in verified
+    assert 'kayıtlı sabah listesi bulunamadı' in missing and 'doğrulanmış boş gün değil' in missing
+
+    # Chat validate() must NOT redirect an explicitly requested verified empty day (> last_disclosure) to an older day
+    ctx_older = {'symbols': {'ASELS'}, 'last_disclosure': date(2026, 11, 12), 'last_bar': date(2026, 11, 12), 'today': date(2026, 11, 14)}
+    monkeypatch.setattr(morning, 'load_saved', lambda d: [] if str(d) == '2026-11-13' else None)
+    v_saved = validate({'intent': 'morning', 'symbol': None, 'date': '2026-11-13', 'query': None}, '13 Kasım', ctx_older)
+    assert v_saved['day'] == '2026-11-13' and v_saved['note'] is None
+    v_missing = validate({'intent': 'morning', 'symbol': None, 'date': '2026-11-14', 'query': None}, '14 Kasım', ctx_older)
+    assert v_missing['day'] == '2026-11-12' and 'henüz toplanmadı' in v_missing['note']

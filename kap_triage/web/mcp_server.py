@@ -11,7 +11,7 @@ Usage:
 import contextlib
 import re
 import sys
-from datetime import date
+from datetime import date, datetime
 
 INSTRUCTIONS = (
     'KAP "Yeni İş İlişkisi" disclosures, local tools. Results contain licensed Matriks data: '
@@ -24,7 +24,7 @@ TOOL_INTENT = {
     'why_moved': 'why_moved',
     'company_brief': 'brief',
 }
-DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
 
 
 def build_state(tool, args, ctx):
@@ -40,16 +40,37 @@ def build_state(tool, args, ctx):
     if intent in ('company', 'why_moved', 'brief') and not symbol:
         return None, 'Bu araç için hisse kodu gerekli (ör. ASELS).'
     raw = (args.get('day') or '').strip()
-    if raw and not DAY_RE.match(raw):
+    if raw and not DAY_RE.fullmatch(raw):
         return None, 'Tarih YYYY-AA-GG biçiminde olmalı.'
-    day = date.fromisoformat(raw) if raw else None
+    try:
+        day = date.fromisoformat(raw) if raw else None
+    except ValueError:
+        return None, 'Tarih geçersiz.'
     note = None
-    if intent == 'morning' and (day is None or day > ctx['last_disclosure']):
-        note = None if day is None else f'{day} henüz toplanmadı; son toplanan gün gösteriliyor.'
-        day = ctx['last_disclosure']
-    if intent == 'why_moved' and (day is None or day > ctx['last_bar']):
-        note = f'Fiyat verisi {ctx["last_bar"]} tarihinde bitiyor; o gün kullanıldı.'
-        day = ctx['last_bar']
+    last_disc = ctx.get('last_disclosure')
+    if intent == 'morning':
+        saved_exists = False
+        if day is not None:
+            from kap_triage.analysis.morning import load_saved
+
+            saved_exists = load_saved(day) is not None
+        if last_disc is None:
+            if day is None:
+                return None, 'Veritabanında henüz bildirim kaydı yok.'
+            if not saved_exists:
+                note = 'Veritabanında henüz toplanmış bildirim kaydı yok.'
+        elif day is None:
+            day = last_disc
+        elif day > last_disc and not saved_exists:
+            note = f'{day} henüz toplanmadı; son toplanan gün gösteriliyor.'
+            day = last_disc
+    last_bar = ctx.get('last_bar')
+    if intent == 'why_moved':
+        if last_bar is None:
+            return None, 'Veritabanında henüz fiyat verisi yok.'
+        if day is None or day > last_bar:
+            note = f'Fiyat verisi {last_bar} tarihinde bitiyor; o gün kullanıldı.'
+            day = last_bar
     query = (args.get('query') or '').strip() or None
     if intent == 'search' and not query:
         return None, 'Arama için konu gerekli.'
@@ -71,13 +92,19 @@ def build_state(tool, args, ctx):
     return state, None
 
 
-def run_tool(tool, args, ctx=None, runner=None):
+def run_tool(tool, args, ctx=None, runner=None, now=None):
     """Answer text of one tool call; never raises. stdout is kept free (it is the MCP channel)."""
     try:
         with contextlib.redirect_stdout(sys.stderr):
+            from kap_triage.web.chat import in_collection_window
+            from kap_triage.web.panel import WINDOW_MSG
+
+            if in_collection_window(now or datetime.now()):
+                return WINDOW_MSG
+
             from kap_triage.assistant.agent import TOOLS, build_graph, llm_route, load_context
 
-            ctx = ctx or load_context()
+            ctx = ctx if ctx is not None else load_context()
             state, err = build_state(tool, args, ctx)
             if err:
                 return err

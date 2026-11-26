@@ -49,3 +49,63 @@ def test_desk_mail():
         'https://www.kap.org.tr/tr/Bildirim/1503392'
     )
     assert payload('2026-11-12', [], sectors, {}) == {'day': '2026-11-12', 'desks': []}
+
+
+def test_n8n_workflow_prevents_stale_resend_and_checks_istanbul_day():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    wf = json.loads((Path(__file__).resolve().parents[1] / 'n8n' / 'desk_routing.json').read_text(encoding='utf-8'))
+    assert wf['settings']['timezone'] == 'Europe/Istanbul'
+    nodes = {n['name']: n for n in wf['nodes']}
+    pick_js = nodes['Hangi gün?']['parameters']['jsCode']
+    verify_js = nodes['Günü doğrula']['parameters']['jsCode']
+    assert 'Europe/Istanbul' in pick_js and "'latest'" not in pick_js.split('\n', 1)[1]
+    assert wf['connections']['Panelden masa listesi']['main'][0][0]['node'] == 'Günü doğrula'
+    assert wf['connections']['Günü doğrula']['main'][0][0]['node'] == 'Masa başına ayır'
+
+    node_bin = shutil.which('node')
+    assert node_bin is not None
+
+    def run_pick(inp):
+        script = (
+            f'const $input = {{ first: () => ({{ json: {json.dumps(inp)} }}) }};\n'
+            f'const res = (() => {{\n{pick_js}\n}})();\n'
+            'console.log(JSON.stringify(res));\n'
+        )
+        return subprocess.run([node_bin, '-e', script], capture_output=True, text=True)
+
+    # Scheduled 07:30 Europe/Istanbul (= 04:30 UTC) expects yesterday's morning list, never 'latest'
+    r = run_pick({'timestamp': '2026-11-13T04:30:00.000Z'})
+    assert r.returncode == 0 and json.loads(r.stdout)[0]['json']['day'] == '2026-11-12'
+    # UTC midnight boundary: 21:15 UTC = 00:15 next day in Istanbul -> still expects 2026-11-12
+    r_mid = run_pick({'timestamp': '2026-11-12T21:15:00.000Z'})
+    assert r_mid.returncode == 0 and json.loads(r_mid.stdout)[0]['json']['day'] == '2026-11-12'
+    # Month boundary in Europe/Istanbul: 2026-03-01 07:30 -> 2026-02-28
+    r_mon = run_pick({'timestamp': '2026-03-01T04:30:00.000Z'})
+    assert r_mon.returncode == 0 and json.loads(r_mon.stdout)[0]['json']['day'] == '2026-02-28'
+    # Manual webhook with valid ?day= works; invalid date or 'latest' fails instead of falling back
+    r_wh = run_pick({'query': {'day': '2026-11-10'}})
+    assert r_wh.returncode == 0 and json.loads(r_wh.stdout)[0]['json']['day'] == '2026-11-10'
+    assert run_pick({'query': {'day': '2026-02-30'}}).returncode != 0
+    assert run_pick({'query': {'day': 'latest'}}).returncode != 0
+
+    def run_verify(expected, body):
+        script = (
+            f'const $ = () => ({{ first: () => ({{ json: {{ expectedDay: {json.dumps(expected)} }} }}) }});\n'
+            f'const $input = {{ first: () => ({{ json: {json.dumps(body)} }}) }};\n'
+            f'const res = (() => {{\n{verify_js}\n}})();\n'
+            'console.log(JSON.stringify(res));\n'
+        )
+        return subprocess.run([node_bin, '-e', script], capture_output=True, text=True)
+
+    # Matching expected day passes; stale earlier list is rejected before emailSend
+    assert run_verify('2026-11-12', {'day': '2026-11-12', 'desks': []}).returncode == 0
+    r_stale = run_verify('2026-11-12', {'day': '2026-11-11', 'desks': [{'desk': 'Enerji'}]})
+    assert r_stale.returncode != 0 and '2026-11-12' in r_stale.stderr
+
+    # CI workflow explicitly declares Node 22 so this n8n regression test never relies on implicit runner state
+    ci_yml = (Path(__file__).resolve().parents[1] / '.github' / 'workflows' / 'tests.yml').read_text(encoding='utf-8')
+    assert 'actions/setup-node@' in ci_yml and "node-version: '22'" in ci_yml

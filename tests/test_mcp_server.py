@@ -1,6 +1,6 @@
 """kap_triage/web/mcp_server.py: the checks of the v1 self-test in mcp_server.py, on made-up data (no network, no real data)."""
 
-from datetime import date
+from datetime import date, datetime
 from kap_triage.web.mcp_server import build_state, run_tool
 
 
@@ -33,9 +33,74 @@ def test_mcp_server():
     assert build_state('company_brief', {}, ctx)[1].startswith('Bu araç')
     assert build_state('nope', {}, ctx)[1] == 'unknown tool nope'
     got = []
-    out = run_tool('search_disclosures', {'query': 'Irak'}, ctx, runner=lambda st: got.append(st) or {'answer': 'ok'})
+    daytime = datetime(2026, 11, 14, 12, 0)
+    out = run_tool(
+        'search_disclosures', {'query': 'Irak'}, ctx, runner=lambda st: got.append(st) or {'answer': 'ok'}, now=daytime
+    )
     assert out == 'ok' and got[0]['intent'] == 'search' and got[0]['query'] == 'Irak'
     assert (
-        run_tool('search_disclosures', {'query': 'Irak'}, ctx, runner=lambda st: 1 / 0)
+        run_tool('search_disclosures', {'query': 'Irak'}, ctx, runner=lambda st: 1 / 0, now=daytime)
         == 'Araç hatası: ZeroDivisionError'
     )
+
+
+def test_mcp_night_window_blocks_before_loading_context_and_handles_empty_archive(tmp_path, monkeypatch):
+    import kap_triage.assistant.agent as agent
+    import kap_triage.web.chat as chat
+    import kap_triage.web.panel as panel
+    from kap_triage.settings import settings
+
+    monkeypatch.setattr(settings, 'data_dir', tmp_path)
+    monkeypatch.setattr(chat, 'WINDOW_GUARD', True)
+    ctx_calls = []
+
+    def fail_load_context():
+        ctx_calls.append(1)
+        raise AssertionError('load_context must not be called during the night window')
+
+    monkeypatch.setattr(agent, 'load_context', fail_load_context)
+    for minute in (40, 45, 50):
+        res = run_tool(
+            'morning_list',
+            {},
+            runner=lambda st: (_ for _ in ()).throw(AssertionError('runner called')),
+            now=datetime(2026, 11, 20, 23, minute),
+        )
+        assert res == panel.WINDOW_MSG
+    assert not ctx_calls
+
+    # Outside the night window: loads context and runs normally
+    ctx = {
+        'symbols': {'ASELS'},
+        'last_disclosure': date(2026, 11, 12),
+        'last_bar': date(2026, 11, 10),
+        'today': date(2026, 11, 14),
+    }
+    monkeypatch.setattr(agent, 'load_context', lambda: ctx_calls.append('ok') or ctx)
+    assert (
+        run_tool('morning_list', {}, runner=lambda st: {'answer': st['day']}, now=datetime(2026, 11, 20, 23, 51))
+        == '2026-11-12'
+    )
+    assert ctx_calls == ['ok']
+
+    # Invalid calendar date & empty archive None dates
+    assert build_state('morning_list', {'day': '2026-02-30'}, ctx)[1] == 'Tarih geçersiz.'
+    assert build_state('morning_list', {'day': '2026-11-12\nextra'}, ctx)[1] == 'Tarih YYYY-AA-GG biçiminde olmalı.'
+    empty_ctx = {'symbols': {'ASELS'}, 'last_disclosure': None, 'last_bar': None, 'today': date(2026, 11, 14)}
+    assert build_state('morning_list', {'day': ''}, empty_ctx)[1] == 'Veritabanında henüz bildirim kaydı yok.'
+    s, err = build_state('morning_list', {'day': '2026-11-12'}, empty_ctx)
+    assert err is None and s['day'] == '2026-11-12' and 'henüz toplanmış' in s['note']
+    assert build_state('why_moved', {'symbol': 'ASELS', 'day': ''}, empty_ctx)[1] == 'Veritabanında henüz fiyat verisi yok.'
+    assert (
+        build_state('why_moved', {'symbol': 'ASELS', 'day': '2026-11-10'}, empty_ctx)[1]
+        == 'Veritabanında henüz fiyat verisi yok.'
+    )
+
+    # MCP must NOT redirect an explicitly requested verified empty day (> last_disclosure) to an older day
+    (tmp_path / 'morning_2026-11-13.jsonl').write_text('', encoding='utf-8')
+    s_saved, err_saved = build_state('morning_list', {'day': '2026-11-13'}, ctx)
+    assert err_saved is None and s_saved['day'] == '2026-11-13' and s_saved['note'] is None
+    s_empty_db, err_empty_db = build_state('morning_list', {'day': '2026-11-13'}, empty_ctx)
+    assert err_empty_db is None and s_empty_db['day'] == '2026-11-13' and s_empty_db['note'] is None
+    s_unsaved, err_unsaved = build_state('morning_list', {'day': '2026-11-14'}, ctx)
+    assert err_unsaved is None and s_unsaved['day'] == '2026-11-12' and 'henüz toplanmadı' in s_unsaved['note']
