@@ -27,6 +27,7 @@ import kap_triage.web.form as form
 import kap_triage.web.kart as kart
 import kap_triage.web.panel as panel
 import kap_triage.web.reliability as reliability
+import kap_triage.web.system as system
 import kap_triage.web.watchlist as watchlist
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"  # no scripts, no outside resources
@@ -265,6 +266,17 @@ def switch_theme(request: Request):
 @app.get('/guvenilirlik')
 def reliability_page(request: Request):
     return page(request, 200, 'Analizin Arkasında — Meraklısına', reliability.render_body(chat.NAV))
+
+
+@app.get('/sistem')
+def system_page(request: Request):
+    body = system.render_body(
+        chat.NAV,
+        sample_mode=panel.SAMPLE,
+        window_guard=chat.WINDOW_GUARD,
+        in_window=chat.in_collection_window(datetime.now()),
+    )
+    return send(request, 200, panel.page('Veri Yönetimi ve Sistem Doğrulaması', body, system.CSS))
 
 
 @app.get('/form')

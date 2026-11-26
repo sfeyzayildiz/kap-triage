@@ -1,0 +1,371 @@
+"""Static architecture contracts, schema catalog, historical verification ledger,
+and measured latency/drift records for GET /sistem ("Veri Yönetimi ve Sistem Doğrulaması").
+
+Contains strictly public architecture documentation and aggregate historical records.
+Zero runtime data/ file reads, zero case-level rows, zero licensed records, zero personal paths,
+zero email addresses, and zero fabricated uptime/SLA/throughput/cost metrics.
+"""
+
+SECTION_LINKS = (
+    ('#veri-hatti', 'Veri Hattı'),
+    ('#toplama-sagligi', 'Toplama Sağlığı'),
+    ('#depolama-sema', 'Depolama ve Şema'),
+    ('#gece-sabah', 'Gece / Sabah Akışı'),
+    ('#provenance-drift', 'Provenance, Gecikme ve Drift'),
+    ('#ci-docker-denetim', 'CI, Docker ve Denetim'),
+)
+
+# 1. Visual pipeline stages (6 architectural layers)
+PIPELINE_LAYERS = (
+    {
+        'num': '01',
+        'title': 'Toplama',
+        'short': ('collector · pull_guard', '1 istek/sn · 1 çekim/gün'),
+        'modules': 'collect/collector.py, nightly.py, pull_guard.py, prices.py, sectors.py',
+        'inputs': 'Sağlayıcı yeni iş ilişkisi, bildirim metni, günlük fiyat ve sektör uç noktaları',
+        'outputs': 'DuckDB tabloları (new_business, disclosures, daily_bars, symbol_sectors) ve çekim işaretçisi',
+        'boundary': 'Günde en fazla 1 çekim (pull_guard); yalnızca OK durumu sabah hattını tetikler.',
+    },
+    {
+        'num': '02',
+        'title': 'Depolama',
+        'short': ('DuckDB 4 tablo', 'SQLite + JSONL yerel'),
+        'modules': 'collect/schema.sql, settings.py (KAP_DATA_DIR)',
+        'inputs': 'Doğrulanmış ham bildirimler, fiyat serileri, analist kararları, onay kuyruğu',
+        'outputs': 'Yerel dosya sistemi üzerinde yalıtılmış veritabanları ve ekleme-tabanlı günlükler',
+        'boundary': 'Ham lisanslı veri yerel dizinde kalır; imajlara gömülmez ve buluta gönderilmez.',
+    },
+    {
+        'num': '03',
+        'title': 'Çıkarım & Savunma',
+        'short': ('LLM v3 · çift okuma', 'kod yalnız bayrak ekler'),
+        'modules': 'analysis/llm.py, rules.py, defence.py, pipeline.py',
+        'inputs': 'Bildirim açıklama metni, prompt_v3.txt, varsa sağlayıcı tutar kaydı',
+        'outputs': 'Yapılandırılmış alanlar, needs_review_reasons bayrakları ve aşama provenance izi',
+        'boundary': 'Kod kontrolleri, çift okuma ve savunma katmanları tutarı değiştirmez; hata durumunda run_error ile işaretler.',
+    },
+    {
+        'num': '04',
+        'title': 'Öncelik & Zengin.',
+        'short': ('sıralama v2 · fiyat', '12 ay geçmiş · RAG'),
+        'modules': 'analysis/importance.py, morning.py, prices.py, assistant/search.py',
+        'inputs': 'Çıkarılan alanlar, ciro/fiyat geçmişi, sektör ve anlamsal arama indeksi',
+        'outputs': 'Önceliklendirilmiş sabah listesi (morning_<gün>.jsonl ve .md)',
+        'boundary': 'Öncelik puanı kurallı sıralamadır; fiyat hareketi tahmini veya yatırım tavsiyesi değildir.',
+    },
+    {
+        'num': '05',
+        'title': 'Mühür & Panel',
+        'short': ('SHA-256 tespit', 'FastAPI · 0 JS · CSP'),
+        'modules': 'collect/seal.py, web/app.py, panel.py, chat.py, kart.py, reliability.py, system.py',
+        'inputs': 'Kayıtlı sabah listeleri, paketlenmiş toplu kanıt özetleri, yerel istekler',
+        'outputs': 'SHA-256 değişiklik tespit özeti ve salt yerel HTML/JSON yanıtları',
+        'boundary': 'Sıfır JavaScript, sıkı CSP, Host/Origin kontrolleri; 23:40–23:50 penceresinde DB okuyan GET uçları 503 döner.',
+    },
+    {
+        'num': '06',
+        'title': 'Denetim & İletim',
+        'short': ('HITL /day & /onay', 'n8n · yerel MCP stdio'),
+        'modules': 'web/approvals.py, mail_mcp.py, mcp_server.py, n8n/desk_routing.json',
+        'inputs': 'Analist doğrulama/ret kararları, 127.0.0.1 e-posta onayları, yerel MCP çağrıları',
+        'outputs': 'review_log.jsonl, SQLite karar günlüğü, yerel Mailpit iletileri, salt okunur araç çıktıları',
+        'boundary': 'E-posta gövdesinde tutar veya bildirim metni bulunmaz; alıcılar yerel izin listesiyle sınırlıdır.',
+    },
+)
+
+# 2. Collection health mechanisms (verified directly against collector.py, nightly.py, pull_guard.py)
+COLLECTION_HEALTH = (
+    {
+        'dimension': 'Eksik veri ve bozuk satır koruması',
+        'mechanism': 'loses_value(), finite_number(), HTTPS URL ve HTML parse_form() doğrulaması (collector.py)',
+        'parameters': 'Eksik/NaN/boş satırlar invalid sayılır; önceki dolu alan null/boş gelen değerle ezilmez',
+        'behavior': (
+            'Geçersiz satır veya eksik sayfa tespitinde PARTIAL/FAILED döner ve sabah listesi üretilmez. '
+            'Sağlayıcıda new_business kaydı olmayan %16 (205/1269) bildirim disclosures metninden çıkarılır.'
+        ),
+    },
+    {
+        'dimension': 'Tekrarlar ve tek-çekim kuralı',
+        'mechanism': 'Birincil anahtar bazlı INSERT OR REPLACE, sayfa içi seen kümesi ve pull_guard.claim()',
+        'parameters': 'LOOKBACK_DAYS = 3 gün geriye dönük tarama · günde en fazla 1 sağlayıcı çekimi (last_pull.txt / pull_log.txt)',
+        'behavior': (
+            'Aynı gün ikinci çekim girişimi AlreadyPulled ile engellenir ve SKIPPED uyarısı üretir. '
+            'Fiyat çekimi resume=True ile kaldığı yerden devam eder; sektör çekimi after izniyle aynı oturumu paylaşır.'
+        ),
+    },
+    {
+        'dimension': 'Sıfır bildirim günü',
+        'mechanism': 'nightly.message(), morning.save() ve agent.tool_morning boş gün yolu',
+        'parameters': 'disclosures == 0',
+        'behavior': (
+            '“YYYY-MM-DD: yeni bildirim yok” özeti gönderilir; boş sabah listesi kaydedilir ve '
+            'gereksiz LLM/indeks çalışması atlanır.'
+        ),
+    },
+    {
+        'dimension': 'Başarısız ve kısmi toplama ayrımı',
+        'mechanism': 'CollectionStatus çıkış kodları ve koşullu sabah listesi tetiklemesi (nightly.py)',
+        'parameters': 'OK = 0 · FAILED = 1 · PARTIAL = 3 · PRE_PULL_LOCK = 4',
+        'behavior': (
+            'Yalnızca OK (0) durumu run_morning() ve seal_day() adımlarını çalıştırır. PARTIAL ve FAILED '
+            'yüksek öncelikli yerel uyarı üretip sıfır olmayan kodla durur; eksik veriden sabah listesi yayımlanmaz.'
+        ),
+    },
+    {
+        'dimension': 'Yeniden deneme mekanizmaları',
+        'mechanism': 'Üç aşamalı yeniden deneme: wait_for_network(), retry_on_lock() ve collector.get()',
+        'parameters': (
+            'Ağ: NET_RETRIES = 10 × 60 sn · DuckDB kilidi: LOCK_RETRIES = 6 × 300 sn (yalnız PRE_PULL_LOCK) · '
+            'API 429/5xx: MIN_INTERVAL = 1,1 sn, MAX_TRIES = 5, 1,1 × 2^n üstel bekleme'
+        ),
+        'behavior': (
+            'Ağ ve kilit denemeleri pull_guard.claim() öncesinde çalıştığı için uyanma/kilit yeniden denemesi '
+            'ikinci sağlayıcı çekimine dönüşmez. HTTP 4xx (429 hariç) yeniden denenmeden hata verir.'
+        ),
+    },
+)
+
+# 3. Storage & schema catalog (DuckDB + SQLite + local flat files)
+STORAGE_STORES = (
+    {
+        'engine': 'DuckDB',
+        'artifact': 'kap.duckdb',
+        'access': 'Tek yazıcı (gece toplama hattı) · Panel/Asistan yalnız read_only=True (23:40–23:50 kapalı)',
+        'purpose': 'Yapılandırılmış sağlayıcı kayıtları, tam bildirim metinleri, günlük fiyat çubukları ve sektör eşlemesi',
+    },
+    {
+        'engine': 'SQLite',
+        'artifact': 'mail_queue.sqlite',
+        'access': 'BEGIN IMMEDIATE işlem serileştirmesi · PRAGMA user_version=1 · DuckDB kilidinden bağımsız',
+        'purpose': 'Masa e-posta onay istekleri (requests) ve ekleme-tabanlı karar günlüğü (decisions + kısmi benzersiz final_decision indeksi)',
+    },
+    {
+        'engine': 'SQLite',
+        'artifact': 'mail_checkpoints.sqlite',
+        'access': 'LangGraph SqliteSaver · thread_id = "{gün}:{masa}"',
+        'purpose': 'E-posta kesme (interrupt) ve onay sonrası devam (Command resume) durumunun dayanıklı saklanması',
+    },
+    {
+        'engine': 'Düz Dosya (JSONL / MD / JSON / NPZ)',
+        'artifact': 'KAP_DATA_DIR içi günlük ve özet dosyaları',
+        'access': 'Panel yalnız review_log.jsonl ve watchlist.json yazar; sabah listesi ve mühürler gece hattınca üretilir',
+        'purpose': (
+            'morning_<gün>.jsonl/.md, review_log.jsonl (analist kararları), seals/<gün>.json + seal_log.jsonl '
+            '(SHA-256 değişiklik tespit özetleri), rag_index.npz, clusters.json, last_pull.txt / pull_log.txt'
+        ),
+    },
+)
+
+SCHEMA_TABLES = (
+    (
+        'DuckDB · new_business',
+        'url (PK)',
+        '13 sütun: url, sym, date, cur, amount, description, per, rt, shf_ret, tcmb_ex_rt, cum_rt, mar_val_rt, fetched_at',
+        'İndeks: idx_new_business_sym_date (sym, date)',
+    ),
+    (
+        'DuckDB · disclosures',
+        'news_id (PK)',
+        '10 sütun: news_id, kap_url, headline, symbol, published_at, is_update, is_correction, form_json, aciklama, fetched_at',
+        'İndeks: idx_disclosures_kap_url (kap_url -> new_business.url eşleşmesi)',
+    ),
+    (
+        'DuckDB · daily_bars',
+        '(symbol, date) (PK)',
+        '10 sütun: symbol, date, open, high, low, close, volume, total_quantity, weighted_average, time_ms',
+        'Not: Bölünme düzeltmesiz (divide=false) fiyatlar; ≥%30 sıçramalar olası bölünme uyarısıyla işaretlenir.',
+    ),
+    (
+        'DuckDB · symbol_sectors',
+        'symbol (PK)',
+        '5 sütun: symbol, sector_id, sector, sector_name, sector_name_en',
+        'Masa yönlendirmesi için hisse kodu -> sektör eşlemesi.',
+    ),
+    (
+        'SQLite · mail_queue.sqlite',
+        'requests(day, desk) · final_decision kısmi indeksi',
+        'requests(day, desk) ve decisions(time, day, desk, decision, reason)',
+        'Başarısız gönderimler denetim satırı olarak kalır; yalnızca approved/rejected isteği kapatır.',
+    ),
+)
+
+LINEAGE_CHAIN = (
+    ('1. Kaynak anahtarı', 'disclosures.news_id ve kap_url ↔ new_business.url (HTTPS normalizasyonu)'),
+    ('2. Çıkarım ve bayraklar', 'morning_<gün>.jsonl satırı: çıkarılan alanlar, needs_review_reasons ve aşama provenance kaydı'),
+    ('3. Değişiklik tespiti', 'seals/<gün>.json (tutarsız/metinsiz kanonik özet) + seal_log.jsonl SHA-256 özeti (--verify ile karşılaştırılır; yerel dosya silme/değiştirmeye karşı mutlak değiştirilemezlik garantisi vermez)'),
+    ('4. İnsan kararı izi', 'review_log.jsonl (news_id + day + decision + reasons + zaman damgası) ve panelde /day/<gün>#s<news_id> kaynak bağlantısı'),
+)
+
+# 4. Nightly & morning schedule milestones
+SCHEDULE_MILESTONES = (
+    {
+        'time': '23:40–23:50',
+        'label': 'Gece kilit penceresi',
+        'detail': 'WINDOW_GUARD aktif: DB okuyan GET uçları 503 döner; /genel, /guvenilirlik ve /sistem açık kalır.',
+        'tone': 'warn',
+    },
+    {
+        'time': '23:43',
+        'label': 'Zamanlayıcı (nightly)',
+        'detail': 'deploy/*.plist (launchd) ayrı main klonundan main.py nightly başlatır; pull_guard + DNS + 3 günlük toplama.',
+        'tone': 'accent',
+    },
+    {
+        'time': '23:45+',
+        'label': 'Çıkarım ve mühürleme',
+        'detail': 'Yalnız toplama OK ise morning.py (TWO_RUN=True, provenance=True) → enrich → save → seal_day (SHA-256) → ntfy.',
+        'tone': 'accent',
+    },
+    {
+        'time': '07:30',
+        'label': 'Masa iletimi (n8n)',
+        'detail': 'İsteğe bağlı hafta içi zamanlama: /api/v1/desks/latest kod çıktısını tutarsız/metinsiz olarak yerel Mailpit’e taşır.',
+        'tone': 'neutral',
+    },
+    {
+        'time': '<10:00',
+        'label': 'Analist sabah incelemesi',
+        'detail': 'Piyasa açılışı öncesi /genel öne çıkanları, /day/<gün> kontrol bayrakları ve gerekirse /onay e-posta kararları.',
+        'tone': 'ok',
+    },
+)
+
+# 5. Provenance contract, measured latency & historical drift
+FROZEN_MODEL_VERSIONS = (
+    ('Çıkarım LLM (Set A–D ölçümleri)', 'gemma4:e4b (Ollama)', 'ID eb2177adf764 · thinking açık · temperature 0', 'docs/results.md'),
+    ('Anlamsal arama (embedding)', 'ytu-ce-cosmos/turkish-e5-large', 'revizyon 02e2362d503b…', 'docs/results.md'),
+    ('Yeniden sıralama (cross-encoder)', 'BAAI/bge-reranker-v2-m3', 'revizyon 953dc6f6f85a…', 'docs/results.md'),
+)
+
+PROVENANCE_CONTRACT = (
+    ('git_commit', 'full_git_commit() (40/64 hex) veya doğrulanamazsa UNVERIFIED'),
+    ('prompt_sha256', 'prompt_v3.txt ve düzeltme şablonu için SHA-256 özeti (llm.inference_chat)'),
+    ('source', 'ollama (gerçek yerel istemci), mock (test istemcisi), cache (yargıç önbelleği) veya UNVERIFIED'),
+    ('model_digest', 'Çalıştırma anında Ollama /api/ps (1 sn zaman aşımı) çıktısından tek eşleşen sha256:...; aksi hâlde UNVERIFIED'),
+    ('ollama_version', 'Çalıştırma anında /api/version yanıtı (semver doğrulamalı); aksi hâlde UNVERIFIED'),
+    ('identity_observed_at', 'Toplu çalışmada model kimliğinin ilk gözlemlendiği UTC zaman damgası (first_matching_running_model_in_batch)'),
+)
+
+MEASURED_LATENCY = {
+    'condition': 'Tek yerel Apple Silicon Mac, yerel Ollama (gemma4:e4b, thinking açık), kontrollü benchmark değil (docs/latency.md)',
+    'busy_day_estimate': {
+        'label': 'Yoğun gün tahmini (8 bildirim · gece çift okuma)',
+        'value': '~4–6 dakika',
+        'badge': 'Hesaplanan, ölçülmeyen',
+        'note': '10:00 piyasa açılışından önce tamamlanıp tamamlanmadığını görmek için hesaplanmıştır; geç/kal eşiği yoktur.',
+    },
+    'bars': (
+        {'label': 'Gece çift okuma (Set D, n=50, medyan)', 'sec': 30.9, 'text': '30,9 sn', 'highlight': False},
+        {'label': 'kap-kart (4 örnek × 3, çift okuma + yargıç)', 'sec': 27.0, 'text': '27,0 sn (maks 31,5)', 'highlight': False},
+        {'label': 'Tek okuma çıkarım (Set C, n=100, p90)', 'sec': 20.6, 'text': '20,6 sn', 'highlight': False},
+        {'label': 'Şirket özeti · company_brief (n=10, medyan)', 'sec': 18.5, 'text': '18,5 sn', 'highlight': False},
+        {'label': 'Tek okuma çıkarım (Set C, n=100, medyan)', 'sec': 14.6, 'text': '14,6 sn', 'highlight': True},
+        {'label': 'Asistan yönlendirici (tek LLM çağrısı)', 'sec': 3.2, 'text': '3,2 sn', 'highlight': False},
+        {'label': 'Yeniden sıralama K=20 (bge-reranker-v2-m3)', 'sec': 0.72, 'text': '0,72 sn', 'highlight': False},
+        {'label': 'n8n masa yönlendirme (15 gün medyan/gün)', 'sec': 0.2, 'text': '0,2 sn', 'highlight': False},
+        {'label': 'smtp-mcp (0,10) · MCP (0,011) · kod (0,003 sn)', 'sec': 0.1, 'text': '≤ 0,10 sn', 'highlight': False},
+    ),
+}
+
+MEASURED_DRIFT = {
+    'date': '2026-11-13 (tek seferlik tarihsel kontrol · canlı sürekli izleme bağlı değildir)',
+    'baseline_k': 72,
+    'baseline_n': 78,
+    'baseline_pct': '%92,3',
+    'new_k': 35,
+    'new_n': 40,
+    'new_pct': '%87,5',
+    'threshold': '≥ %82,3 (taban − 10 puan)',
+    'decision': 'NO_DRIFT_SEEN',
+    'limitation': (
+        '2026-10-08 sonrası 40 bildirimde ölçüldü; 5 farkın 4’ü “tutar yok” durumudur. '
+        'Matriks altın etiket değil referanstır; bu test sessiz hata oranını değil anlaşma kaymasını izler ve n=40 aralığı geniştir.'
+    ),
+}
+
+UNMEASURED_OPS = (
+    ('Sistem çalışma süresi (Uptime %)', 'Ölçülmedi'),
+    ('Hizmet düzeyi taahhüdü (SLA)', 'Ölçülmedi'),
+    ('Saniye başına istek / eşzamanlı kapasite (Throughput)', 'Ölçülmedi'),
+    ('Bildirim başına bulut/elektrik maliyeti', 'Ölçülmedi (yerel donanım)'),
+    ('Sürekli canlı veri kalitesi yüzdesi', 'Ölçülmedi (yalnız sabit deney setleri ve tek seferlik drift kontrolü var)'),
+)
+
+# 6. Historical verification ledger — strictly commit-tagged; NEVER attributed to newer commits
+VERIFICATION_LEDGER = (
+    {
+        'check': 'GitHub Actions CI #31 (.github/workflows/tests.yml)',
+        'commit': '26fb731 (main)',
+        'scope': 'Python 3.12 ubuntu-latest · ruff, pytest, verify-results, layer-attribution şema/sayım kontrolü (contents: read, ağ/gizli anahtar yok)',
+        'result': 'PASS',
+        'freshness': 'Geçmiş main kaydı — presentation/phase-1a güncel commit’leri henüz push edilip CI’da koşulmadı.',
+    },
+    {
+        'check': 'İzole Docker ve Compose doğrulaması (ARM64)',
+        'commit': '2ce9448',
+        'scope': 'Multi-stage Node 22 (@ni-c/smtp-mcp 0.2.0) + Python 3.12 non-root app, CPU PyTorch 2.15.0, 127.0.0.1 portları, telemetri kapalı, ./data imaj dışında',
+        'result': 'PASS (ARM64)',
+        'freshness': 'Geçmiş commit kaydı (2ce9448) — güncel dal ve AMD64 mimarisi doğrulanmadı.',
+    },
+    {
+        'check': 'Yerel test ve lint çalıştırması (Faz 3 sonu)',
+        'commit': 'eb9593c (presentation/phase-1a)',
+        'scope': 'Sabit sanal ortamda ruff check . + pytest -q (178 passed) + git diff --check',
+        'result': 'PASS (yerel)',
+        'freshness': 'Yerel geliştirme kaydı; CI koşusu veya üretim dağıtım onayı değildir.',
+    },
+    {
+        'check': 'Paket içi dondurulmuş kanıt yeniden sayımı (verify-results & layer-attribution)',
+        'commit': 'eb9593c (yerel) · 26fb731 (CI #31)',
+        'scope': '5 MATCH (Set C, Regex, Set D, Injection, RAG) ve layer-attribution toplu şema (Set C=100, Set D=50: R=38, U=12)',
+        'result': '5 MATCH / PASS',
+        'freshness': 'Sayısal yeniden sayım tutarlılığını doğrular; kanıt dosyalarının özgünlüğünün veya bağımsız dış denetiminin garantisi değildir.',
+    },
+)
+
+# 7. Governance, HITL, LangGraph, MCP, n8n and web security controls
+GOVERNANCE_CONTROLS = (
+    {
+        'component': 'HITL 1 · Sabah listesi kontrolü (/day/<gün> → /kontroller)',
+        'mechanism': 'POST /review kararları ekleme-tabanlı review_log.jsonl dosyasına yazar; son karar geçerlidir.',
+        'safeguard': 'Çıkarılan tutarı sessizce değiştirmez; DuckDB yazma kilidi tutmaz; yalnızca kontrol listesindeki news_id kabul edilir.',
+    },
+    {
+        'component': 'HITL 2 · Masa e-posta onayı (/onay · approvals.py + mail_mcp.py)',
+        'mechanism': 'LangGraph interrupt() + SqliteSaver + mail_queue.sqlite (BEGIN IMMEDIATE, final_decision kısmi benzersiz indeks).',
+        'safeguard': (
+            'Middleware yalnızca 127.0.0.1 erişimine izin verir. Ret için gerekçe zorunludur; başarısız gönderim '
+            'isteği kapatmaz veya sessizce tekrarlamaz. @ni-c/smtp-mcp (0.2.0 sabit) yalnız @masa.local izin listesine '
+            've ELICITATION=true koşuluna bağlıdır (7/7 dış adres engellendi); gövdede tutar veya bildirim metni yoktur.'
+        ),
+    },
+    {
+        'component': 'LangGraph Araştırma Asistanı (assistant/agent.py)',
+        'mechanism': 'Kısıtlı yönlendirici (route → validate → ölçülü araç) + 5 adımlı şirket özeti akışı.',
+        'safeguard': 'Sayılar ve KAP bağlantıları daima Python kodundan üretilir; dil modeli serbest sayı veya bağlantı uyduramaz.',
+    },
+    {
+        'component': 'Yerel Salt Okunur MCP Sunucusu (web/mcp_server.py)',
+        'mechanism': 'FastMCP · yalnız stdio aktarımı · 5 salt okunur araç (morning_list, company_history, search_disclosures, why_moved, company_brief).',
+        'safeguard': 'Yalnız yerel istemciler içindir; lisanslı veri nedeniyle bulut istemcilerine bağlanmamalıdır (10/10 + 2/2 eşitlik, 0,011 sn).',
+    },
+    {
+        'component': 'n8n Masa Yönlendirme (n8n/desk_routing.json)',
+        'mechanism': 'Yalnız taşıyıcı iş akışı: /api/v1/desks/<gün> JSON çıktısını masa başına ayırıp yerel Mailpit SMTP’ye iletir.',
+        'safeguard': 'Masa seçimi, sıra ve metin tamamen Python kodunda (desks.py) üretilir; telemetri ve sürüm bildirimleri kapalıdır (0 tutar sızıntısı, 15 gün / 33 e-posta).',
+    },
+    {
+        'component': 'Web Güvenlik Kontrolleri (web/app.py & panel.py)',
+        'mechanism': 'Sıkı CSP (default-src none; style-src unsafe-inline; form-action self), sıfır JavaScript, Swagger/OpenAPI kapalı.',
+        'safeguard': (
+            'Host DNS-rebinding izin listesi (127.0.0.1, localhost, panel), POST Origin denetimi, SameSite=Strict tema çerezi, '
+            'gövde boyut sınırı (MAX_FORM 4096 B / kart 240.000 B → 400/413), tam HTML kaçırma ve kap.org.tr URL izin listesi.'
+        ),
+    },
+)
+
+GOVERNANCE_LIMITS_NOTE = (
+    'Bu sayfada listelenen kontroller tanımlı operasyonel ve güvenlik risklerini sınırlar; '
+    'mutlak güvenlik, sıfır hata veya üretim ortamına hazır olma (production readiness) garantisi vermez. '
+    'Canlı şirket ortamı için harici kimlik doğrulama (SSO), merkezi yedekleme, sürekli izleme ve bağımsız denetim gerekir.'
+)

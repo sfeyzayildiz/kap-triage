@@ -1089,7 +1089,10 @@ def render_methodology():
         '<h4>Ölçülmeyen alanlar</h4>'
         '<div class="rr-table-wrap"><table class="t">'
         '<thead><tr><th>Başlık</th><th>Durum</th></tr></thead>'
-        f'<tbody>{nm_rows}</tbody></table></div></article>'
+        f'<tbody>{nm_rows}</tbody></table></div>'
+        '<p class="rr-note">Veri toplama sağlığı, depolama şemaları, model provenance sözleşmesi ve geçmiş '
+        'CI/Docker doğrulama kayıtları için <a href="/sistem">Veri Yönetimi ve Sistem Doğrulaması →</a></p>'
+        '</article>'
     )
 
 

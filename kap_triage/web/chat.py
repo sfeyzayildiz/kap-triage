@@ -303,6 +303,7 @@ TOOLS = (
     ('/kontroller', 'Kontrol geçmişi'),
     ('/onay', 'E-posta onayı'),
     ('/guvenilirlik', 'Analizin Arkasında'),
+    ('/sistem', 'Veri ve Sistem'),
 )
 HEADER = (
     '<header class="top"><div class="topin"><div class="masthead">'
