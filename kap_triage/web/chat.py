@@ -19,6 +19,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 from kap_triage.analysis.review import CHECK_LABELS, REVIEW_TR, check_statuses, source_preview
+from kap_triage.web.demo_render import normalize_text, render_journey
 
 MAX_QUESTION = 500
 MAX_HISTORY = 50
@@ -647,10 +648,6 @@ SCENARIO_BY_CODE = {s['code']: s for s in SCENARIOS}
 RESEARCH_PRESETS = ('SVN1', 'ENR2', 'SGL1', 'BLS3')
 
 
-def normalize_text(text):
-    return ' '.join((text or '').split())
-
-
 def match_scenario_text(text):
     """Exact whitespace-normalized match against registered synthetic scenarios only; never fabricates."""
     cleaned = normalize_text(text)
@@ -685,18 +682,6 @@ def scenario_profile(scenario):
         'reasons': list(data.get('needs_review_reasons') or ()),
         'saved_flagged': False,
     }
-
-
-def render_journey(steps, caption=None, heading='Bildirimin yolculuğu'):
-    """Render the 5-stage disclosure journey: kaynak, çıkarım, doğrulama, finansal öncelik, insan incelemesi."""
-    tone_cls = {'warn': ' jwarn', 'flag': ' jflag', 'ok': ' jok'}
-    nodes = ''.join(
-        f'<div class="jstep{tone_cls.get(tone, "")}"><small>{e(num)}</small><b>{e(title)}</b>'
-        f'<span>{e(detail)}</span></div>'
-        for num, title, detail, tone in steps
-    )
-    note = f'<p class="note-line">{e(caption)}</p>' if caption else ''
-    return f'<div class="journey-wrap"><h3>{e(heading)}</h3><div class="journey">{nodes}</div>{note}</div>'
 
 
 def render_hit_chart():

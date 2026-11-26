@@ -1,0 +1,509 @@
+"""Isolated synthetic public demo ASGI application (kap_triage.demo.app:app).
+
+Security and operational boundaries:
+- Completely separate from kap_triage.web.app and kap_triage.web.system (never imported or mounted).
+- Validates the versioned synthetic fixture (v1.json) at startup; invalid fixtures halt startup.
+- Strict Host allowlist and full HTTPS Origin validation for POST requests BEFORE reading the body.
+- Strict security headers (CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff,
+  Referrer-Policy: no-referrer) on every response including errors.
+- __Host-kap_demo_theme cookie with Secure, HttpOnly, SameSite=Strict, Path=/, no Domain.
+- Cache-Control: no-store on theme and user-input-dependent responses.
+- Strict input limits: raw query <= 2 KiB, streamed raw body <= 16 KiB, <= 16 form fields,
+  kart text <= 1,200 decoded chars; rejects duplicate, unknown, and malformed inputs.
+- Per-worker concurrency caps: max 16 concurrent content requests and max 8 concurrent POST requests,
+  returning 503 when saturated and releasing slots on error or client disconnect.
+- Zero logging or persistence of user input, query strings, cookies, or request bodies; zero shared user state.
+"""
+
+import json
+import os
+import re
+from pathlib import Path
+from urllib.parse import parse_qsl, urlparse
+
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
+from starlette.exceptions import HTTPException
+
+from kap_triage.demo.fixture import DemoFixture, load_fixture
+from kap_triage.demo import render
+from kap_triage.web.demo_render import normalize_text
+
+CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+HTML_CT = 'text/html; charset=utf-8'
+JSON_CT = 'application/json; charset=utf-8'
+THEME_COOKIE = '__Host-kap_demo_theme'
+VALID_THEMES = frozenset({'light', 'dark'})
+
+MAX_QUERY_BYTES = 2 * 1024  # 2 KiB
+MAX_BODY_BYTES = 16 * 1024  # 16 KiB
+MAX_FORM_FIELDS = 16
+MAX_KART_CHARS = 1200
+MAX_TOPIC_CHARS = 80
+
+MAX_CONCURRENT_CONTENT = 16
+MAX_CONCURRENT_POST = 8
+
+_DEFAULT_HOSTS = ('127.0.0.1', 'localhost', 'testserver')
+_HOST_CHARS_RE = re.compile(r'^[A-Za-z0-9.\-:]+$')
+_BAD_PCT_RE = re.compile(r'%(?![0-9A-Fa-f]{2})')
+_DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
+_SYM_RE = re.compile(r'^[A-Z0-9]{1,10}\Z')
+_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,32}\Z')
+_STATIC_REDIRECT_PATHS = frozenset({'/', '/genel', '/days', '/arastirma', '/kart', '/guvenilirlik', '/sistem'})
+
+_ALLOWED_QUERY_KEYS = {
+    '/': frozenset(),
+    '/genel': frozenset({'gun', 'sirket', 'onem', 'kontrol', 'fiyat'}),
+    '/days': frozenset(),
+    '/arastirma': frozenset({'senaryo', 'sirket', 'konu'}),
+    '/kart': frozenset({'senaryo'}),
+    '/guvenilirlik': frozenset(),
+    '/sistem': frozenset(),
+    '/healthz': frozenset(),
+}
+
+
+class _BadInput(Exception):
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+def _has_forbidden_ctrl(value: str, *, allow_newlines: bool = False) -> bool:
+    for ch in value:
+        code = ord(ch)
+        if code == 0 or code == 127:
+            return True
+        if code < 32:
+            if allow_newlines and ch in ('\n', '\r', '\t'):
+                continue
+            return True
+    return False
+
+
+def _parse_allowed_hosts(raw: str | None) -> frozenset[str]:
+    if not raw:
+        return frozenset(_DEFAULT_HOSTS)
+    hosts = [h.strip().lower() for h in raw.split(',') if h.strip()]
+    return frozenset(hosts) if hosts else frozenset(_DEFAULT_HOSTS)
+
+
+def _parse_allowed_origins(raw: str | None) -> frozenset[str] | None:
+    if not raw:
+        return None
+    origins = [o.strip().lower() for o in raw.split(',') if o.strip()]
+    return frozenset(origins) if origins else None
+
+
+def _host_allowed(host_header: str | None, allowed_hosts: frozenset[str]) -> tuple[bool, str]:
+    if not host_header or len(host_header) > 255 or not _HOST_CHARS_RE.match(host_header):
+        return False, ''
+    raw = host_header.strip().lower()
+    if raw in allowed_hosts:
+        return True, raw
+    # Allow explicit port on an allowlisted hostname (e.g. localhost:8000)
+    if ':' in raw:
+        hostname, port = raw.rsplit(':', 1)
+        if port.isdigit() and 1 <= int(port) <= 65535 and hostname in allowed_hosts:
+            return True, raw
+    return False, ''
+
+
+def _https_origin_ok(
+    origin_values: list[str],
+    canonical_host: str,
+    allowed_origins: frozenset[str] | None,
+) -> bool:
+    """Require a single exact HTTPS Origin matching the allowlisted host or explicit origin allowlist."""
+    if len(origin_values) != 1:
+        return False
+    origin = origin_values[0]
+    if not origin or len(origin) > 300 or any(c.isspace() for c in origin):
+        return False
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    if parsed.scheme != 'https':
+        return False
+    if not parsed.netloc or parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.path != '' or parsed.params or parsed.query or parsed.fragment:
+        return False
+    expected_exact = f'https://{parsed.netloc.lower()}'
+    if origin != expected_exact:
+        return False
+    if allowed_origins is not None:
+        return origin in allowed_origins
+    return parsed.netloc.lower() == canonical_host
+
+
+def _safe_redirect_target(value: str | None, valid_days: set[str]) -> str:
+    if not value or _has_forbidden_ctrl(value) or '\\' in value or '//' in value or '?' in value or '#' in value:
+        return '/'
+    if value in _STATIC_REDIRECT_PATHS:
+        return value
+    if value.startswith('/day/'):
+        day = value[5:]
+        if _DAY_RE.match(day) and day in valid_days:
+            return value
+    return '/'
+
+
+def _security_headers(content_type: str, *, no_store: bool = False, location: str | None = None, cookie: str | None = None) -> dict:
+    headers = {
+        'Content-Type': content_type,
+        'Content-Security-Policy': CSP,
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+    }
+    if no_store:
+        headers['Cache-Control'] = 'no-store'
+        headers['Pragma'] = 'no-cache'
+    if location is not None:
+        headers['Location'] = location
+    if cookie is not None:
+        headers['Set-Cookie'] = cookie
+    return headers
+
+
+def _read_theme(request: Request) -> tuple[str, bool]:
+    raw = request.cookies.get(THEME_COOKIE)
+    if raw in VALID_THEMES:
+        return raw, True
+    return 'light', raw is not None
+
+
+def _validate_percent_encoding(text: str) -> None:
+    if _BAD_PCT_RE.search(text):
+        raise _BadInput(400, 'Bozuk yüzde kodlaması.')
+
+
+def _parse_strict_query(raw_query: bytes, allowed_keys: frozenset[str]) -> dict[str, str]:
+    if len(raw_query) > MAX_QUERY_BYTES:
+        raise _BadInput(414, 'Sorgu dizisi 2 KiB sınırını aşıyor.')
+    if not raw_query:
+        return {}
+    try:
+        text = raw_query.decode('utf-8', errors='strict')
+    except UnicodeDecodeError as exc:
+        raise _BadInput(400, 'Geçersiz UTF-8 sorgu dizisi.') from exc
+    if _has_forbidden_ctrl(text):
+        raise _BadInput(400, 'Sorgu dizisinde geçersiz kontrol karakteri var.')
+    _validate_percent_encoding(text)
+    try:
+        pairs = parse_qsl(text, keep_blank_values=True, strict_parsing=True, encoding='utf-8', errors='strict')
+    except UnicodeDecodeError as exc:
+        raise _BadInput(400, 'Geçersiz UTF-8 sorgu dizisi.') from exc
+    except ValueError as exc:
+        raise _BadInput(400, 'Bozuk sorgu dizisi.') from exc
+    out: dict[str, str] = {}
+    for key, val in pairs:
+        if key not in allowed_keys:
+            raise _BadInput(400, 'Bilinmeyen sorgu parametresi.')
+        if key in out:
+            raise _BadInput(400, 'Yinelenen sorgu parametresi.')
+        if _has_forbidden_ctrl(val):
+            raise _BadInput(400, 'Sorgu değerinde geçersiz karakter var.')
+        out[key] = val
+    return out
+
+
+async def _read_strict_form(request: Request, allowed_keys: frozenset[str]) -> dict[str, str]:
+    encodings = [v.strip().lower() for v in request.headers.getlist('content-encoding') if v.strip()]
+    if encodings and any(enc != 'identity' for enc in encodings):
+        raise _BadInput(415, 'Desteklenmeyen Content-Encoding.')
+    ctype = (request.headers.get('content-type') or '').split(';', 1)[0].strip().lower()
+    if ctype != 'application/x-www-form-urlencoded':
+        raise _BadInput(415, 'Yalnızca application/x-www-form-urlencoded desteklenir.')
+    cl = request.headers.get('content-length')
+    if cl is not None:
+        if not (cl.isascii() and cl.isdigit()):
+            raise _BadInput(400, 'Geçersiz Content-Length başlığı.')
+        if int(cl) > MAX_BODY_BYTES:
+            raise _BadInput(413, 'İstek gövdesi 16 KiB sınırını aşıyor.')
+    chunks = bytearray()
+    async for chunk in request.stream():
+        if len(chunks) + len(chunk) > MAX_BODY_BYTES:
+            raise _BadInput(413, 'İstek gövdesi 16 KiB sınırını aşıyor.')
+        chunks.extend(chunk)
+    if not chunks:
+        return {}
+    try:
+        text = bytes(chunks).decode('utf-8', errors='strict')
+    except UnicodeDecodeError as exc:
+        raise _BadInput(400, 'Geçersiz UTF-8 istek gövdesi.') from exc
+    _validate_percent_encoding(text)
+    try:
+        pairs = parse_qsl(text, keep_blank_values=True, strict_parsing=True, encoding='utf-8', errors='strict')
+    except UnicodeDecodeError as exc:
+        raise _BadInput(400, 'Geçersiz UTF-8 istek gövdesi.') from exc
+    except ValueError as exc:
+        raise _BadInput(400, 'Bozuk form gövdesi.') from exc
+    if len(pairs) > MAX_FORM_FIELDS:
+        raise _BadInput(400, 'Form alan sayısı 16 sınırını aşıyor.')
+    out: dict[str, str] = {}
+    for key, val in pairs:
+        if key not in allowed_keys:
+            raise _BadInput(400, 'Bilinmeyen form alanı.')
+        if key in out:
+            raise _BadInput(400, 'Yinelenen form alanı.')
+        if _has_forbidden_ctrl(val, allow_newlines=(key == 'text')):
+            raise _BadInput(400, 'Form değerinde geçersiz kontrol karakteri var.')
+        out[key] = val
+    return out
+
+
+def create_app(
+    *,
+    fixture_path: Path | str | None = None,
+    allowed_hosts: frozenset[str] | None = None,
+    allowed_origins: frozenset[str] | None = None,
+    max_concurrent_content: int = MAX_CONCURRENT_CONTENT,
+    max_concurrent_post: int = MAX_CONCURRENT_POST,
+) -> FastAPI:
+    """Create and validate the isolated synthetic public demo FastAPI app."""
+    fixture: DemoFixture = load_fixture(fixture_path)
+    hosts = allowed_hosts if allowed_hosts is not None else _parse_allowed_hosts(os.environ.get('KAP_DEMO_ALLOWED_HOSTS'))
+    origins = (
+        allowed_origins
+        if allowed_origins is not None
+        else _parse_allowed_origins(os.environ.get('KAP_DEMO_ALLOWED_ORIGINS'))
+    )
+    valid_days = set(fixture.day_by_id.keys())
+    valid_symbols = set(fixture.company_by_symbol.keys())
+
+    # Per-worker in-memory concurrency counters (not shared user state).
+    state = {'content': 0, 'post': 0}
+
+    demo_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    demo_app.state.fixture = fixture
+
+    def _html_response(
+        request: Request,
+        status_code: int,
+        title: str,
+        body_html: str,
+        *,
+        current_path: str = '/',
+        no_store: bool = False,
+        cookie: str | None = None,
+    ) -> Response:
+        theme, has_cookie = _read_theme(request)
+        must_no_store = no_store or has_cookie or bool(request.scope.get('query_string')) or request.method == 'POST'
+        doc = render.render_page(title, body_html, theme=theme, current_path=current_path)
+        return Response(
+            doc.encode('utf-8'),
+            status_code=status_code,
+            headers=_security_headers(HTML_CT, no_store=must_no_store, cookie=cookie),
+        )
+
+    def _error_response(request: Request, status_code: int, message: str) -> Response:
+        body = f'<section class="panel-box flag-box"><h1>Hata ({status_code})</h1><p>{message}</p></section>'
+        return _html_response(request, status_code, f'Hata {status_code}', body, current_path='/', no_store=True)
+
+    @demo_app.middleware('http')
+    async def security_and_limits(request: Request, call_next):
+        ok_host, canonical_host = _host_allowed(request.headers.get('host'), hosts)
+        if not ok_host:
+            return _error_response(request, 403, 'İzin verilmeyen Host başlığı.')
+
+        raw_query = request.scope.get('query_string', b'')
+        if len(raw_query) > MAX_QUERY_BYTES:
+            return _error_response(request, 414, 'Sorgu dizisi 2 KiB sınırını aşıyor.')
+
+        is_post = request.method == 'POST'
+        if is_post and not _https_origin_ok(request.headers.getlist('origin'), canonical_host, origins):
+            return _error_response(request, 403, 'POST istekleri için geçerli HTTPS Origin gereklidir.')
+
+        is_health = request.url.path == '/healthz' and request.method == 'GET'
+        acquired_content = False
+        acquired_post = False
+        try:
+            if not is_health:
+                if state['content'] >= max_concurrent_content:
+                    return _error_response(request, 503, 'Sunucu şu anda yoğun; lütfen tekrar deneyin.')
+                if is_post and state['post'] >= max_concurrent_post:
+                    return _error_response(request, 503, 'POST kapasitesi dolu; lütfen tekrar deneyin.')
+                state['content'] += 1
+                acquired_content = True
+                if is_post:
+                    state['post'] += 1
+                    acquired_post = True
+            return await call_next(request)
+        except _BadInput as exc:
+            return _error_response(request, exc.status_code, exc.message)
+        except Exception:
+            return _error_response(request, 500, 'Beklenmeyen sunucu hatası.')
+        finally:
+            if acquired_post:
+                state['post'] = max(0, state['post'] - 1)
+            if acquired_content:
+                state['content'] = max(0, state['content'] - 1)
+
+    @demo_app.exception_handler(_BadInput)
+    async def handle_bad_input(request: Request, exc: _BadInput):
+        return _error_response(request, exc.status_code, exc.message)
+
+    @demo_app.exception_handler(HTTPException)
+    async def handle_http_exc(request: Request, exc: HTTPException):
+        code = exc.status_code
+        msg = 'Sayfa bulunamadı.' if code == 404 else ('Yöntem desteklenmiyor.' if code == 405 else 'İstek reddedildi.')
+        return _error_response(request, code, msg)
+
+    @demo_app.get('/healthz')
+    async def healthz(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/healthz'])
+        payload = json.dumps({'status': 'ok'}).encode('utf-8')
+        return Response(payload, status_code=200, headers=_security_headers(JSON_CT, no_store=True))
+
+    @demo_app.get('/')
+    async def home(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/'])
+        return _html_response(request, 200, 'Ana sayfa', render.render_home(fixture), current_path='/')
+
+    @demo_app.get('/genel')
+    async def overview(request: Request):
+        q = _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/genel'])
+        selected_day = q.get('gun') or None
+        if selected_day is not None:
+            if not _DAY_RE.match(selected_day) or selected_day not in valid_days:
+                raise _BadInput(400, 'Geçersiz gün filtresi.')
+        symbol = q.get('sirket') or None
+        if symbol is not None:
+            symbol = symbol.strip().upper()
+            if not _SYM_RE.match(symbol) or symbol not in valid_symbols:
+                raise _BadInput(400, 'Geçersiz şirket filtresi.')
+        onem = q.get('onem') or None
+        if onem is not None and onem not in ('high', 'medium', 'low'):
+            raise _BadInput(400, 'Geçersiz önem filtresi.')
+        kontrol = q.get('kontrol') or None
+        if kontrol is not None and kontrol not in ('flagged', 'clean'):
+            raise _BadInput(400, 'Geçersiz kontrol filtresi.')
+        fiyat = q.get('fiyat') or None
+        if fiyat is not None:
+            if not _ID_RE.match(fiyat) or fiyat not in fixture.disclosure_by_id:
+                raise _BadInput(400, 'Geçersiz fiyat grafiği kimliği.')
+
+        body = render.render_overview(
+            fixture,
+            selected_day=selected_day,
+            symbol=symbol,
+            onem=onem,
+            kontrol=kontrol,
+            fiyat=fiyat,
+        )
+        return _html_response(request, 200, 'Finansal genel bakış', body, current_path='/genel')
+
+    @demo_app.get('/days')
+    async def days_list(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/days'])
+        return _html_response(request, 200, 'Sabah listeleri', render.render_days(fixture), current_path='/days')
+
+    @demo_app.get('/day/{day}')
+    async def day_detail(request: Request, day: str):
+        _parse_strict_query(request.scope.get('query_string', b''), frozenset())
+        if not _DAY_RE.match(day) or day not in valid_days:
+            return _error_response(request, 404, 'Bu gün için sentetik sabah listesi bulunamadı.')
+        return _html_response(
+            request,
+            200,
+            f'Sabah listesi · {day}',
+            render.render_day_detail(fixture, day),
+            current_path='/days',
+        )
+
+    @demo_app.get('/arastirma')
+    async def research_page(request: Request):
+        q = _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/arastirma'])
+        senaryo = q.get('senaryo') or None
+        if senaryo is not None:
+            senaryo = senaryo.strip().upper()
+            if senaryo not in fixture.scenario_by_code:
+                raise _BadInput(400, 'Geçersiz hazır senaryo kodu.')
+        symbol = q.get('sirket') or None
+        if symbol is not None:
+            symbol = symbol.strip().upper()
+            if not _SYM_RE.match(symbol) or symbol not in valid_symbols:
+                raise _BadInput(400, 'Geçersiz şirket filtresi.')
+        konu = (q.get('konu') or '').strip()
+        if len(konu) > MAX_TOPIC_CHARS:
+            raise _BadInput(400, 'Konu filtresi en fazla 80 karakter olabilir.')
+        body = render.render_research(fixture, scenario_code=senaryo, symbol=symbol, topic=konu)
+        return _html_response(request, 200, 'Araştırma', body, current_path='/arastirma')
+
+    @demo_app.get('/kart')
+    async def kart_get(request: Request):
+        q = _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/kart'])
+        senaryo = q.get('senaryo') or None
+        matched = None
+        text = ''
+        if senaryo is not None:
+            senaryo = senaryo.strip().upper()
+            if senaryo not in fixture.scenario_by_code:
+                raise _BadInput(400, 'Geçersiz hazır senaryo kodu.')
+            matched = fixture.scenario_by_code[senaryo]
+            text = matched['text']
+        body = render.render_kart(fixture, text=text, matched=matched)
+        return _html_response(request, 200, 'Bildirim kartı', body, current_path='/kart')
+
+    @demo_app.post('/kart')
+    async def kart_post(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), frozenset())
+        form = await _read_strict_form(request, frozenset({'text'}))
+        if 'text' not in form:
+            raise _BadInput(400, 'Metin alanı gereklidir.')
+        text = form['text']
+        if len(text) > MAX_KART_CHARS:
+            raise _BadInput(400, 'Bildirim metni en fazla 1.200 karakter olabilir.')
+        norm = normalize_text(text)
+        if not norm:
+            raise _BadInput(400, 'Bildirim metni boş olamaz.')
+        matched = fixture.scenario_by_norm_text.get(norm)
+        body = render.render_kart(fixture, text=text, matched=matched, not_found=(matched is None))
+        return _html_response(request, 200, 'Bildirim kartı', body, current_path='/kart', no_store=True)
+
+    @demo_app.post('/tema')
+    async def theme_post(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), frozenset())
+        form = await _read_strict_form(request, frozenset({'theme', 'next'}))
+        chosen = form.get('theme')
+        if chosen not in VALID_THEMES:
+            raise _BadInput(400, 'Tema yalnızca light veya dark olabilir.')
+        location = _safe_redirect_target(form.get('next'), valid_days)
+        cookie = f'{THEME_COOKIE}={chosen}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict'
+        return Response(
+            b'',
+            status_code=303,
+            headers=_security_headers(HTML_CT, no_store=True, location=location, cookie=cookie),
+        )
+
+    @demo_app.get('/guvenilirlik')
+    async def reliability_page(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/guvenilirlik'])
+        return _html_response(
+            request,
+            200,
+            'Güvenilirlik ve Deneyler',
+            render.render_reliability_page(),
+            current_path='/guvenilirlik',
+        )
+
+    @demo_app.get('/sistem')
+    async def system_page(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/sistem'])
+        return _html_response(
+            request,
+            200,
+            'Sistem Özeti',
+            render.render_system_summary(fixture),
+            current_path='/sistem',
+        )
+
+    return demo_app
+
+
+app = create_app()

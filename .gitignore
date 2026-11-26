@@ -11,4 +11,5 @@ node_modules/
 !mcp/smtp/package-lock.json
 !n8n/desk_routing.json
 !n8n/credentials_mailpit.json
+!kap_triage/demo/fixtures/v1.json
 *.egg-info/

@@ -12,15 +12,23 @@ from datetime import datetime, timedelta
 
 from kap_triage.analysis.prices import INDEX, SPLIT_JUMP, load_closes, reaction_day
 from kap_triage.settings import settings
+from kap_triage.web.demo_render import (
+    OH as OH,
+    OPAD_B as OPAD_B,
+    OPAD_L as OPAD_L,
+    OPAD_R as OPAD_R,
+    OPAD_T as OPAD_T,
+    OW as OW,
+    _full_date,
+    _short_date as _short_date,
+    overview_svg,
+    tr_pct,
+)
 
 DB_PATH = settings.path('kap.duckdb')
 W, H, PAD = 360, 120, 10
 BEFORE, AFTER = 10, 10  # trading days around the reaction day
 RECENT = 30  # trading days for a company chart without one disclosure
-
-
-def tr_pct(x):
-    return ('+' if x >= 0 else '') + f'{x:.1f}'.replace('.', ',') + '%'
 
 
 def rebase(points, base_close):
@@ -88,20 +96,6 @@ def big_jump(points):
     return any(abs(c / p - 1) > SPLIT_JUMP for (_, p), (_, c) in zip(points, points[1:]))
 
 
-OW, OH = 640, 236
-OPAD_L, OPAD_R, OPAD_T, OPAD_B = 46, 18, 22, 34
-
-
-def _short_date(d):
-    months = ('Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara')
-    return f'{d.day} {months[d.month - 1]}'
-
-
-def _full_date(d):
-    months = ('Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara')
-    return f'{d.day} {months[d.month - 1]} {d.year}'
-
-
 def overview_series(stock, index, published_at):
     """Build common-base rebased stock & XU100 series around published_at; breaks XU100 on missing dates."""
     if len(stock) < 3 or not index:
@@ -156,78 +150,6 @@ def overview_series(stock, index, published_at):
         'index_ret': idx_rebased[last_common] - 100,
         'split_jump': big_jump(pts),
     }
-
-
-def overview_svg(symbol, data):
-    """Labeled inline SVG for stock vs XU100 on the same pre-reaction base date, with broken XU100 gaps."""
-    from html import escape as e
-
-    s = data['stock']
-    idx_map = data['index_map']
-    mark_i = data['mark_i']
-    vals = [v for _, v in s] + list(idx_map.values()) + [100.0]
-    lo, hi = min(vals), max(vals)
-    if hi - lo < 1e-9:
-        hi, lo = hi + 1.0, lo - 1.0
-    pad_v = (hi - lo) * 0.08
-    lo, hi = lo - pad_v, hi + pad_v
-    n = len(s)
-    x = lambda i: OPAD_L + i * (OW - OPAD_L - OPAD_R) / (n - 1)
-    y = lambda v: OPAD_T + (hi - v) * (OH - OPAD_T - OPAD_B) / (hi - lo)
-    pts_str = lambda seq: ' '.join(f'{x(i):.1f},{y(v):.1f}' for i, v in seq)
-
-    parts = [
-        f'<svg class="price-svg" viewBox="0 0 {OW} {OH}" role="img" '
-        f'aria-label="{e(symbol)} ve XU100 tepki grafiği ({_full_date(data["base_day"])} = 100)">',
-    ]
-    for tick in (hi - pad_v, 100.0, lo + pad_v):
-        yy = y(tick)
-        is_base = abs(tick - 100.0) < 1e-6
-        stroke_style = (
-            'stroke:var(--line);stroke-width:1.4'
-            if is_base
-            else 'stroke:var(--line);stroke-width:1;stroke-dasharray:3 4'
-        )
-        parts.append(f'<line x1="{OPAD_L}" x2="{OW - OPAD_R}" y1="{yy:.1f}" y2="{yy:.1f}" style="{stroke_style}"/>')
-        parts.append(
-            f'<text x="{OPAD_L - 6}" y="{yy + 4:.1f}" text-anchor="end" '
-            f'style="fill:var(--muted);font-size:11px">{tick:.0f}</text>'
-        )
-    mx = x(mark_i)
-    parts.append(
-        f'<line x1="{mx:.1f}" x2="{mx:.1f}" y1="{OPAD_T}" y2="{OH - OPAD_B}" '
-        'style="stroke:var(--amber);stroke-width:1.6;stroke-dasharray:4 3"/>'
-    )
-    lbl_anchor = 'start' if mx < OW - 110 else 'end'
-    lbl_dx = 5 if lbl_anchor == 'start' else -5
-    parts.append(
-        f'<text x="{mx + lbl_dx:.1f}" y="{OPAD_T + 11}" text-anchor="{lbl_anchor}" '
-        f'style="fill:var(--amber);font-size:11px;font-weight:600">Tepki günü ({e(_short_date(data["reaction_day"]))})</text>'
-    )
-    for seg in data['index_segments']:
-        if len(seg) >= 2:
-            parts.append(
-                f'<polyline points="{pts_str(seg)}" '
-                'style="fill:none;stroke:var(--muted);stroke-width:1.8;stroke-dasharray:5 3"/>'
-            )
-        else:
-            i, v = seg[0]
-            parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="2.5" style="fill:var(--muted)"/>')
-    parts.append(
-        f'<polyline points="{pts_str(list(enumerate(v for _, v in s)))}" '
-        'style="fill:none;stroke:var(--accent);stroke-width:2.4"/>'
-    )
-    # X-axis labels: start, reaction day, end
-    x_ticks = [(0, _short_date(s[0][0]), 'start'), (n - 1, _short_date(s[-1][0]), 'end')]
-    if 1 < mark_i < n - 2:
-        x_ticks.insert(1, (mark_i, _short_date(s[mark_i][0]), 'middle'))
-    for i, text, anchor in x_ticks:
-        parts.append(
-            f'<text x="{x(i):.1f}" y="{OH - 10}" text-anchor="{anchor}" '
-            f'style="fill:var(--muted);font-size:11px">{e(text)}</text>'
-        )
-    parts.append('</svg>')
-    return ''.join(parts)
 
 
 def overview_chart_html(con, symbol, published_at):
