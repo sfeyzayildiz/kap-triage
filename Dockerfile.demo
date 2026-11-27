@@ -1,0 +1,25 @@
+FROM python:3.12-slim AS install
+ARG TARGETPLATFORM
+
+# The primary context contains this Dockerfile and the audited wheel.
+# Supply the offline Linux dependency wheels as the named context "wheelhouse".
+RUN --network=none \
+    --mount=type=bind,source=kap_triage_demo-0.1.0-py3-none-any.whl,target=/tmp/kap_triage_demo-0.1.0-py3-none-any.whl \
+    --mount=type=bind,from=wheelhouse,target=/wheelhouse \
+    set -eu; \
+    test "$TARGETPLATFORM" = linux/amd64; \
+    wheel=/tmp/kap_triage_demo-0.1.0-py3-none-any.whl; \
+    printf '%s  %s\n' '0877d8c958eb4c78aa9c548b58564e257cdf19c5c9c1d413268377fac9719630' "$wheel" | sha256sum -c -; \
+    python -I -m venv --without-pip /opt/demo; \
+    python -I -m pip --isolated --disable-pip-version-check --python /opt/demo install \
+        --no-index --find-links=/wheelhouse --only-binary=:all: --no-cache-dir --no-compile "$wheel"; \
+    python -I -m pip --isolated --disable-pip-version-check --python /opt/demo check; \
+    chmod -R a+rX /opt/demo
+
+FROM python:3.12-slim
+COPY --from=install /opt/demo /opt/demo
+WORKDIR /
+USER 10001:10001
+
+# Heroku and Cloud Run supply PORT. The app requires explicit Host and HTTPS Origin allowlists.
+CMD KAP_DEMO_PUBLIC=1 exec /opt/demo/bin/python -I -B -u -m uvicorn kap_triage.demo.app:app --host 0.0.0.0 --port "${PORT:?PORT is required}" --no-access-log --no-proxy-headers
