@@ -24,9 +24,13 @@ This is version 2 of the project: the same system as a Python package with a Fas
 This branch provides two separate web entry points so the interface can be demonstrated safely without licensed data or local models:
 
 - **Full local analyst panel (`kap_triage.web.app:app`)** — shown in the GIF above. Runs locally with DuckDB, Ollama queries, watchlists, analyst confirm/reject logging, and e-mail approvals (`python main.py panel --sample`).
-- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM.
+- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the walkthrough GIF and two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM.
 
 ### Synthetic presentation demo (`kap_triage.demo.app:app`)
+
+![Isolated synthetic presentation demo walkthrough in dark theme: Financial Overview, SGL1 review, Research, Disclosure Card, and Reliability](docs/img/synthetic_demo.gif)
+
+*A desktop walkthrough of the read-only synthetic demo, covering the Financial Overview, the SGL1 review, Research, the Disclosure Card, and the Reliability page.*
 
 ![Synthetic presentation demo — /genel financial overview in dark theme with left navigation](docs/img/demo_genel_dark.png)
 
