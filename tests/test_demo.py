@@ -3,14 +3,19 @@
 import asyncio
 import base64
 import copy
+import csv
 import hashlib
+import importlib.util
+import io
 import json
 import logging
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
 from xml.etree import ElementTree
+import zipfile
 
 from fastapi.testclient import TestClient
 import pytest
@@ -914,44 +919,224 @@ def test_system_page_shows_commit_tagged_historical_summary(client):
     assert 'Ölçülmedi' in r.text
 
 
-@pytest.mark.parametrize(
-    ('extra_path', 'error', 'duplicate'),
-    [
-        ('kap_triage_demo-0.1.0.dist-info/unexpected.txt', 'dist-info', False),
-        ('kap_triage_demo-0.1.0.dist-info/WHEEL', 'Duplicate wheel entry', True),
-        ('kap_triage/demo/app.py', 'Duplicate wheel entry', True),
-    ],
-)
-def test_audit_wheel_rejects_unexpected_and_duplicate_entries(tmp_path, extra_path, error, duplicate):
-    import importlib.util
-    import zipfile
-    from pathlib import Path
 
+TEST_DIST_INFO = 'kap_triage_demo-0.1.0.dist-info'
+TEST_WHEEL_NAME = 'kap_triage_demo-0.1.0-py3-none-any.whl'
+TEST_RECORD = f'{TEST_DIST_INFO}/RECORD'
+
+
+@pytest.fixture()
+def demo_builder():
     build_py = Path(__file__).resolve().parents[1] / 'deploy' / 'demo' / 'build.py'
     spec = importlib.util.spec_from_file_location('demo_build', build_py)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
 
-    whl = tmp_path / 'kap_triage_demo-0.1.0-py3-none-any.whl'
-    dist_info = 'kap_triage_demo-0.1.0.dist-info'
-    with zipfile.ZipFile(whl, 'w') as zf:
-        for f in sorted(mod.ALLOWED_PACKAGE_FILES):
-            zf.writestr(f, '')
-        zf.writestr(f'{dist_info}/METADATA', 'Metadata-Version: 2.1\nName: kap-triage-demo\nVersion: 0.1.0\nRequires-Dist: fastapi==0.160.0\nRequires-Dist: uvicorn==0.37.0\n')
-        zf.writestr(f'{dist_info}/WHEEL', 'Wheel-Version: 1.0\n')
-        zf.writestr(f'{dist_info}/RECORD', '')
-        zf.writestr(f'{dist_info}/licenses/LICENSE', 'MIT\n')
-    # Valid wheel passes
-    mod.audit_wheel(whl)
 
-    bad_whl = tmp_path / 'bad.whl'
-    with zipfile.ZipFile(whl, 'r') as zin, zipfile.ZipFile(bad_whl, 'w') as zout:
-        for item in zin.infolist():
-            zout.writestr(item, zin.read(item.filename))
-        if duplicate:
+@pytest.fixture()
+def wheel_members(demo_builder):
+    return {
+        **dict.fromkeys(sorted(demo_builder.ALLOWED_PACKAGE_FILES), b'synthetic test\n'),
+        f'{TEST_DIST_INFO}/METADATA': (
+            b'Metadata-Version: 2.1\nName: kap-triage-demo\nVersion: 0.1.0\nRequires-Python: >=3.12\n'
+            b'Requires-Dist: fastapi==0.160.0\nRequires-Dist: uvicorn==0.37.0\n'
+        ),
+        f'{TEST_DIST_INFO}/WHEEL': b'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+        f'{TEST_DIST_INFO}/licenses/LICENSE': b'MIT\n',
+    }
+
+
+def _wheel_record_rows(members):
+    rows = []
+    for name, content in members.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode('ascii').rstrip('=')
+        rows.append([name, f'sha256={digest}', str(len(content))])
+    return rows + [[TEST_RECORD, '', '']]
+
+
+def _write_fixture_wheel(path, members, *, record_rows=None):
+    record = io.StringIO(newline='')
+    csv.writer(record).writerows(_wheel_record_rows(members) if record_rows is None else record_rows)
+    with zipfile.ZipFile(path, 'w') as zf:
+        for name, content in members.items():
+            zf.writestr(name, content)
+        zf.writestr(TEST_RECORD, record.getvalue())
+
+
+@pytest.mark.parametrize('legacy_license', [False, True])
+def test_audit_wheel_passes_valid_record(tmp_path, demo_builder, wheel_members, legacy_license):
+    if legacy_license:
+        wheel_members[f'{TEST_DIST_INFO}/LICENSE'] = wheel_members.pop(f'{TEST_DIST_INFO}/licenses/LICENSE')
+    wheel = tmp_path / TEST_WHEEL_NAME
+    _write_fixture_wheel(wheel, wheel_members)
+    demo_builder.audit_wheel(wheel)
+
+
+@pytest.mark.parametrize(('extra_path', 'error'), [
+    (f'{TEST_DIST_INFO}/unexpected.txt', r'dist-info allowlist mismatch'),
+    (f'{TEST_DIST_INFO}/WHEEL', 'Duplicate wheel entry'),
+    ('kap_triage/demo/app.py', 'Duplicate wheel entry'),
+    (f'{TEST_DIST_INFO}/unexpected/', 'not a regular file'),
+    (f'{TEST_DIST_INFO}/../unexpected', 'Unsafe wheel entry path'),
+    ('/unexpected', 'Unsafe wheel entry path'),
+    ('kap_triage\\unexpected', 'Unsafe wheel entry path'),
+    ('other-0.1.0.dist-info/METADATA', r'Expected only .*\.dist-info'),
+])
+def test_audit_wheel_rejects_bad_members(tmp_path, demo_builder, wheel_members, extra_path, error):
+    wheel = tmp_path / TEST_WHEEL_NAME
+    _write_fixture_wheel(wheel, wheel_members)
+    with zipfile.ZipFile(wheel, 'a') as zf:
+        if extra_path in wheel_members:
             with pytest.warns(UserWarning, match='Duplicate name'):
-                zout.writestr(extra_path, zin.read(extra_path))
+                zf.writestr(extra_path, b'bad member')
         else:
-            zout.writestr(extra_path, 'nope')
+            zf.writestr(extra_path, b'bad member')
     with pytest.raises(RuntimeError, match=error):
-        mod.audit_wheel(bad_whl)
+        demo_builder.audit_wheel(wheel)
+
+
+def test_audit_wheel_rejects_wrong_single_metadata_directory(tmp_path, demo_builder, wheel_members):
+    wheel = tmp_path / TEST_WHEEL_NAME
+    wrong_prefix = 'kap_triage_demo-0.2.0.dist-info'
+    members = {name.replace(TEST_DIST_INFO, wrong_prefix): data for name, data in wheel_members.items()}
+    with zipfile.ZipFile(wheel, 'w') as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+        zf.writestr(f'{wrong_prefix}/RECORD', b'')
+    with pytest.raises(RuntimeError, match=r'Expected only .*\.dist-info'):
+        demo_builder.audit_wheel(wheel)
+
+
+@pytest.mark.parametrize('mode', [stat.S_IFLNK, stat.S_IFIFO], ids=['symlink', 'fifo'])
+def test_audit_wheel_rejects_special_type_at_allowed_path(tmp_path, demo_builder, wheel_members, mode):
+    path = 'kap_triage/demo/app.py'
+    member = zipfile.ZipInfo(path)
+    member.create_system = 3
+    member.external_attr = (mode | 0o644) << 16
+    wheel = tmp_path / TEST_WHEEL_NAME
+    _write_fixture_wheel(
+        wheel,
+        {member if name == path else name: data for name, data in wheel_members.items()},
+        record_rows=_wheel_record_rows(wheel_members),
+    )
+    with pytest.raises(RuntimeError, match='not a regular file'):
+        demo_builder.audit_wheel(wheel)
+
+
+@pytest.mark.parametrize(('file', 'old', 'new', 'error'), [
+    ('METADATA', b'Name: kap-triage-demo', b'Name: other-package', 'METADATA Name mismatch'),
+    ('METADATA', b'Version: 0.1.0', b'Version: 0.2.0', 'METADATA Version mismatch'),
+    ('METADATA', b'Name: kap-triage-demo', b'Name: kap-triage-demo\nName: kap-triage-demo', 'METADATA Name mismatch'),
+    ('METADATA', b'Requires-Dist: fastapi==0.160.0', b'Requires-Dist: duckdb', 'Requires-Dist mismatch'),
+    ('METADATA', b'Requires-Dist: uvicorn==0.37.0',
+     b'Requires-Dist: uvicorn==0.37.0\nRequires-Dist: uvicorn==0.37.0', 'Duplicate wheel Requires-Dist'),
+    ('WHEEL', b'Tag: py3-none-any', b'Tag: cp312-cp312-linux_x86_64', 'WHEEL Tag mismatch'),
+    ('WHEEL', b'Tag: py3-none-any', b'Tag: py3-none-any\nTag: py3-none-any', 'WHEEL Tag mismatch'),
+    ('WHEEL', b'Root-Is-Purelib: true', b'Root-Is-Purelib: false', 'WHEEL Root-Is-Purelib mismatch'),
+])
+def test_audit_wheel_rejects_bad_metadata(tmp_path, demo_builder, wheel_members, file, old, new, error):
+    name = f'{TEST_DIST_INFO}/{file}'
+    assert old in wheel_members[name]
+    wheel_members[name] = wheel_members[name].replace(old, new, 1)
+    wheel = tmp_path / TEST_WHEEL_NAME
+    _write_fixture_wheel(wheel, wheel_members)
+    with pytest.raises(RuntimeError, match=error):
+        demo_builder.audit_wheel(wheel)
+
+
+@pytest.mark.parametrize(('row', 'replacement', 'error'), [
+    (0, None, 'RECORD missing paths'),
+    (-1, None, 'RECORD missing paths'),
+    (0, ['kap_triage/demo/app.py'], 'Invalid wheel RECORD row'),
+    (0, ['../unexpected', '', ''], 'Unexpected or duplicate wheel RECORD path'),
+    (0, [TEST_RECORD, '', ''], 'Unexpected or duplicate wheel RECORD path'),
+    (-1, [TEST_RECORD, '', '0'], 'RECORD must have empty hash and size for itself'),
+    (0, ['kap_triage/__init__.py', 'sha256=invalid', '15'], 'RECORD hash mismatch'),
+    (0, ['kap_triage/__init__.py', 'sha256=invalid', '14'], 'RECORD size mismatch'),
+])
+def test_audit_wheel_rejects_bad_record(tmp_path, demo_builder, wheel_members, row, replacement, error):
+    rows = _wheel_record_rows(wheel_members)
+    if replacement is None:
+        rows.pop(row)
+    else:
+        rows[row] = replacement
+    wheel = tmp_path / TEST_WHEEL_NAME
+    _write_fixture_wheel(wheel, wheel_members, record_rows=rows)
+    with pytest.raises(RuntimeError, match=error):
+        demo_builder.audit_wheel(wheel)
+
+
+@pytest.fixture()
+def wheel_source(tmp_path, demo_builder):
+    repo = tmp_path / 'fixture-repo'
+    files = demo_builder.ALLOWED_PACKAGE_FILES | {'LICENSE', 'deploy/demo/pyproject.toml'}
+    for name in files:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('test fixture\n', encoding='utf-8')
+    return repo
+
+
+@pytest.mark.parametrize(('name', 'bad_type'), [
+    ('deploy/demo/pyproject.toml', 'symlink'),
+    ('LICENSE', 'symlink'),
+    ('kap_triage/demo/app.py', 'symlink'),
+    ('kap_triage/demo/app.py', 'directory'),
+    ('kap_triage/web', 'symlink'),
+])
+def test_build_rejects_nonregular_or_symlink_input(tmp_path, monkeypatch, demo_builder, wheel_source, name, bad_type):
+    from setuptools import build_meta
+
+    def unexpected_build(*args):
+        pytest.fail('The backend was invoked with an invalid build input')
+
+    monkeypatch.setattr(build_meta, 'build_wheel', unexpected_build)
+    path = wheel_source / name
+    outside = tmp_path / 'fixture-target'
+    path.rename(outside)
+    if bad_type == 'symlink':
+        path.symlink_to(outside)
+    else:
+        path.mkdir()
+    output = tmp_path / 'dist'
+    with pytest.raises(RuntimeError, match=re.escape(name)):
+        demo_builder.build_demo_wheel(wheel_source, output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(('valid', 'existing'), [(True, False), (False, False), (False, True)])
+def test_build_publishes_only_audited_wheel(
+    tmp_path, monkeypatch, demo_builder, wheel_source, wheel_members, valid, existing,
+):
+    from setuptools import build_meta
+
+    output = tmp_path / 'dist'
+    final = output / TEST_WHEEL_NAME
+    if existing:
+        output.mkdir()
+        final.write_bytes(b'previous output')
+    if not valid:
+        wheel_members['unexpected.txt'] = b'synthetic test'
+
+    def fixture_build(wheel_directory):
+        staged = {path.relative_to(Path.cwd()).as_posix() for path in Path.cwd().rglob('*') if path.is_file()}
+        assert staged == demo_builder.ALLOWED_PACKAGE_FILES | {'pyproject.toml', 'LICENSE'}
+        assert Path(wheel_directory) != output
+        assert final.exists() == existing
+        _write_fixture_wheel(Path(wheel_directory) / TEST_WHEEL_NAME, wheel_members)
+        return TEST_WHEEL_NAME
+
+    monkeypatch.setattr(build_meta, 'build_wheel', fixture_build)
+    if valid:
+        assert demo_builder.build_demo_wheel(wheel_source, output) == final
+        assert list(output.iterdir()) == [final]
+        demo_builder.audit_wheel(final)
+    else:
+        with pytest.raises(RuntimeError, match='file allowlist mismatch'):
+            demo_builder.build_demo_wheel(wheel_source, output)
+        if existing:
+            assert final.read_bytes() == b'previous output'
+            assert list(output.iterdir()) == [final]
+        else:
+            assert not output.exists()
