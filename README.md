@@ -11,35 +11,42 @@
 
 ![Current local panel walkthrough on made-up sample data: financial overview, filters and price chart, dark theme, SGL1 morning-list alert, research assistant, text analysis card, evaluation dashboard, and system verification](docs/img/panel_demo.gif)
 
+*Captioned walkthrough of the full local panel (`kap_triage.web.app:app`) on made-up sample data (licensed data stays on my computer). It steps through 8 views: Financial Overview (light, price chart, dark), Morning List & SGL1 alert, Research Assistant, Text Analysis Card, Behind the Analysis, and Data & System Verification.*
+
 A working prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul. It runs nightly on real data, on one laptop, with local models only. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
 
 **Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
 
 This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)).
 
-## Synthetic presentation demo
+## Two ways to view the UI
 
-Alongside the full local analyst panel (`kap_triage.web.app:app`, which runs local Ollama queries, analyst reviews, watchlists, and e-mail approvals), this branch adds a separate read-only presentation demo (`kap_triage.demo.app:app`) backed solely by 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios, with no live database, external network, or LLM attached.
+This branch provides two separate web entry points so the interface can be demonstrated safely without licensed data or local models:
+
+- **Full local analyst panel (`kap_triage.web.app:app`)** — shown in the GIF above. Runs locally with DuckDB, Ollama queries, watchlists, analyst confirm/reject logging, and e-mail approvals (`python main.py panel --sample`).
+- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM.
+
+### Synthetic presentation demo (`kap_triage.demo.app:app`)
 
 ![Synthetic presentation demo — /genel financial overview in dark theme](docs/img/demo_genel_dark.png)
 
-The `/genel` overview displays pre-prepared amount and contract-term extractions for synthetic "Yeni İş İlişkisi" (new business relationship) disclosures; it filters by day, company, importance, and review status to show up to 3 featured records alongside a common-base synthetic price chart, and routes discrepancies and hidden-instruction risks to human review.
+**1. Financial overview (`/genel`):** Shows up to five synthetic "Yeni İş İlişkisi" (new business relationship) disclosures in priority order. Analysts can filter by day, company, importance, and review status (`Gün`, `Şirket`, `Önem`, `Kontrol`). The `Kaynağı incele` link opens the 4 November SGL1 review example. The separate synthetic price chart for 13 November stays the same when the filters change.
 
 ![Synthetic presentation demo — SGL1 disclosure detail and human-review warning in dark theme](docs/img/demo_sgl1_dark.png)
 
-The screenshot above shows a **synthetic example** for the fictional company **SGL1** (`/day/2026-11-04#s9900041`):
-- **Reported source amount:** `8,400,000 TL` (`8.400.000 TL` in the Turkish UI) — the contract value stated in the disclosure's source sentence.
-- **Erroneous prepared model output:** `840,000,000 TL` (`840.000.000 TL`) — the wrong pre-recorded output misled by an instruction-like line planted in the text.
-- **Human-review warning:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` ("WARNING · Human review required · 100× discrepancy") — the record is held for analyst review because the amount conflicts with the sample vendor record and comes from an instruction-like sentence.
+**2. Flagged hidden-instruction case (`/day/2026-11-04#s9900041`):** A **synthetic example** for the fictional company **SGL1** showing how the UI separates genuine source evidence from a misled model output:
+- **Reported source amount (left, green border):** `8,400,000 TL` (`8.400.000 TL`) — the contract value stated in the disclosure text, displayed as the primary figure.
+- **Erroneous prepared model output (right, red border):** `840,000,000 TL` (`840.000.000 TL`) — the wrong pre-recorded output triggered by an instruction-like line planted in the text.
+- **Human-review banner:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` ("WARNING · Human review required · 100× discrepancy") — flags both the conflict with the sample vendor record and the instruction-like sentence, displaying the genuine source sentence (bottom left) separately from the planted instruction line (bottom right).
 
-To run the isolated synthetic demo locally (Python 3.12 with `fastapi==0.160.0` and `uvicorn==0.37.0` installed):
+Run the isolated demo locally from the repo root (Python 3.12 with `fastapi==0.160.0` and `uvicorn==0.37.0`; no DuckDB or Ollama required):
 
 ```sh
 python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765
-# http://127.0.0.1:8765/genel
+# open http://127.0.0.1:8765/genel
 ```
 
-*(Verification note: in offline local verification of `2367e29`, the **175 passed** result comes from a partial `pytest` run; four `approvals`-dependent local test files — `tests/test_app.py`, `tests/test_approvals.py`, `tests/test_mail_mcp.py`, and `tests/test_system.py` — were not run offline because `langgraph-checkpoint-sqlite==3.0.3` was unavailable in the local cache.)*
+*Branch test note. The partial offline run on `2367e29` passed **175 tests**. It skipped four test files that depend on approvals (`tests/test_app.py`, `tests/test_approvals.py`, `tests/test_mail_mcp.py`, and `tests/test_system.py`) because `langgraph-checkpoint-sqlite==3.0.3` was unavailable in the local cache. On `bc78829`, all **30 demo and chart tests** passed (`tests/test_demo.py` and `tests/test_charts.py`).*
 
 ## In 30 seconds
 - **Problem:** An analyst gets these disclosures every day (1-2 on a normal day, more on busy ones) and must pick the ones that matter. The texts have traps: TL and USD get mixed up, a revision looks like a new order, a one-year estimate looks like the contract value.
@@ -63,7 +70,7 @@ python -m pytest -q
 ruff check .
 ```
 
-`verify-results` prints five `MATCH` lines. On `main`, the full suite reports `166 passed`; on this branch, offline local verification ran a partial suite (`175 passed`, excluding the four `approvals`-dependent test files noted above). `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
+`verify-results` prints five `MATCH` lines. The recorded full run on `main` passed 166 tests. See the branch test note above for the partial offline run and the demo and chart checks. `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
 
 The [runbook](docs/runbook.md#nightly-automatic) describes how incomplete collection affects the morning list and desk e-mails. The [architecture notes](docs/architecture.md#model-provenance-in-saved-runs) explain what the new JSONL metadata records and what it can verify.
 
@@ -190,7 +197,9 @@ I designed, wrote and tested the watchlist myself ([`kap_triage/web/watchlist.py
 
 ## More
 <details>
-<summary>Screenshots (v1 demo mode: licensed values hidden; v2 has no demo mode)</summary>
+<summary>Archived screenshots from the v1 panel</summary>
+
+The v1 panel used a masking mode to hide licensed values. Version 2 provides a separate presentation demo that uses only synthetic data. See [Synthetic presentation demo](#synthetic-presentation-demo-kap_triagedemoappapp) above.
 
 | Morning list per desk | Guided form: company brief | Reliability page |
 |---|---|---|

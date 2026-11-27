@@ -3,7 +3,7 @@
 For a grader or a company reviewer who has not seen the project. Everything below is in the repository; no licensed data is in it (`data/` is never committed, checked over the full git history).
 
 ## Minutes 0-3: what and why
-1. `README.md`, top: the problem, why the vendor's structured record is not enough, the story table (Set B failed, Set C passed), the building blocks with their numbers, screenshots from version 1's demo mode (licensed values hidden).
+1. Start with the [README](../README.md) for the problem, the limits of the vendor's structured record, and the test results (Set B failed, Set C passed). The walkthrough GIF shows the local analyst panel on sample data. The two dark screenshots show the Financial Overview and the SGL1 review example in the separate synthetic presentation demo.
 2. `docs/results.md`, first two sections: what Matriks gives vs what the system adds, and how to read the numbers (bounds, small sets, one annotator).
 
 ## Minutes 3-6: is it measured honestly?
@@ -24,4 +24,4 @@ For a grader or a company reviewer who has not seen the project. Everything belo
 - One person labeled every gold set; held-out sets are new disclosures, not new companies.
 - The importance score did not beat sorting by amount; the live order is a simple, measured rule.
 - The forward test (lists sealed each night before prices exist) was shortened to end with 20 Nov and scored once on 24 Nov (rule Notes 7-9): seals intact, 3 look-first and 3 other items, so the decision is `TOO_FEW` (the bar needs 4 per group). It shows that sealing, the later price pull and the one-time scoring work end to end; it is not a trading claim.
-- Running the full system needs a Matriks token; the README screenshots come from version 1's demo mode because the license forbids showing vendor values, and the panel in this repository runs on made-up sample data.
+- Running the full system on licensed data requires a Matriks token. The local analyst panel also runs on sample data. The separate v2 presentation demo uses only synthetic data, and the archived v1 screenshots show the older panel with licensed values masked.
