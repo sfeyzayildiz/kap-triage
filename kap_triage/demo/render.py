@@ -12,13 +12,13 @@ from kap_triage.web import reliability
 from kap_triage.web.demo_render import _full_date, overview_svg, render_journey, tr_pct
 
 DEMO_NAV_LINKS = (
-    ('/', 'Ana sayfa'),
     ('/genel', 'Genel bakış'),
     ('/days', 'Sabah listeleri'),
     ('/arastirma', 'Araştırma'),
     ('/kart', 'Bildirim kartı'),
     ('/guvenilirlik', 'Güvenilirlik'),
     ('/sistem', 'Sistem özeti'),
+    ('/', 'Ana sayfa'),
 )
 
 LEVEL_LABELS = {'high': 'Yüksek önem', 'medium': 'Orta önem', 'low': 'Düşük önem'}
@@ -75,15 +75,21 @@ DEMO_CSS = (
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);
 color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.5;overflow-wrap:anywhere}
 header.top{position:relative;z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
-.topin,main{max-width:1200px;margin:0 auto;padding-inline:clamp(14px,3vw,32px)}
-.masthead{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
+.topin,.app-shell{max-width:1240px;margin:0 auto;padding-inline:clamp(14px,3vw,28px)}
+.masthead{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .brand{color:var(--ink);font-size:1.12rem;font-weight:750;letter-spacing:-.01em;text-decoration:none}.brand span{color:var(--accent)}
 .theme-form{margin:0}.theme-btn{padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);
 color:var(--ink);font:600 .84rem inherit;cursor:pointer}.theme-btn:hover{background:var(--q);border-color:var(--accent)}
-nav.main-nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:4px 0}
-nav.main-nav a{display:block;color:var(--ink);text-decoration:none;font-size:.88rem;font-weight:600;padding:6px 9px;border-radius:6px}
-nav.main-nav a:hover,nav.main-nav a.active{background:var(--q);color:var(--accent)}
-main{padding-block:clamp(12px,2vw,22px) 44px}
+.app-shell{display:grid;grid-template-columns:180px minmax(0,1fr);gap:22px;align-items:start}
+.side-nav{position:sticky;top:14px;padding-top:clamp(12px,2vw,22px)}
+nav.main-nav{display:flex;flex-direction:column;gap:3px;background:var(--surface);border:1px solid var(--line);
+border-radius:8px;padding:8px;box-shadow:var(--shadow)}
+nav.main-nav a{display:block;color:var(--muted);text-decoration:none;font-size:.86rem;font-weight:600;
+padding:7px 10px;border-radius:6px;border:1px solid transparent;white-space:nowrap}
+nav.main-nav a:hover{background:var(--surface-2);color:var(--ink)}
+nav.main-nav a.active{background:var(--q);color:var(--accent);border-color:var(--accent);
+box-shadow:inset 3px 0 0 var(--accent);font-weight:700}
+main{min-width:0;padding-block:clamp(12px,2vw,22px) 44px}
 h1{font-size:clamp(1.42rem,2.6vw,1.95rem);line-height:1.18;letter-spacing:-.02em;margin:0 0 6px}
 h2{font-size:clamp(1.06rem,1.8vw,1.28rem);line-height:1.3;letter-spacing:-.01em;margin:18px 0 8px}
 h3{font-size:.98rem;margin:10px 0 6px}
@@ -97,6 +103,7 @@ border-radius:6px;padding:6px 12px;margin:0 0 12px;font-size:.82rem;color:var(--
 .nowrap{white-space:nowrap;display:inline-block}
 .note-line{font-size:.83rem;color:var(--muted);border-left:2px solid var(--line);padding-left:10px;margin:10px 0 0}
 .panel-box,.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:10px 0;box-shadow:var(--shadow)}
+.card{scroll-margin-top:14px}
 .panel-box.feature{border-top:2px solid var(--accent)}
 .card.flag,.panel-box.flag-box{border-left:3px solid var(--red)}
 .card.high,.panel-box.warn-box{border-left:3px solid var(--amber)}
@@ -111,12 +118,33 @@ border-radius:8px;padding:14px 16px;margin:10px 0 20px}
 .overview-amounts dt{font-size:.78rem;color:var(--muted)}
 .overview-amounts dd{font-size:clamp(1.1rem,2.6vw,1.6rem);font-weight:750;margin:4px 0 0;white-space:nowrap}
 .overview-warning,.overview-error{color:var(--red)}
+.overview-warn{color:var(--amber)}
 .overview-warning,.overview-counts{margin:0}
-.overview-priority .overview-source{background:var(--ink);border-color:var(--ink);color:var(--surface);padding:8px 12px}
+.overview-priority .overview-source,.research-card .overview-source{background:var(--ink);border-color:var(--ink);color:var(--surface);padding:8px 12px}
 .overview-source:hover{text-decoration:underline}
 .overview-source:focus-visible{outline-color:var(--ink)}
-.overview-list .row-between h2{margin:0}
+.overview-list .row-between h2,.research-section .row-between h2{margin:0}
 .overview-list .filter-form{margin:8px 0}
+.research-section{margin:10px 0 20px}
+.research-presets{margin:8px 0;padding:10px 12px}
+.research-presets .quick-links{margin:0}
+.research-hint{margin:8px 0 0}
+.research-card{margin:10px 0 0}
+.research-card h3{font-size:clamp(1.06rem,1.8vw,1.22rem);margin:6px 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.research-card .overview-amounts dd{white-space:normal}
+.research-card .overview-warning{margin:0 0 8px}
+.panel-box.research-card .overview-amounts div{background:var(--surface-2)}
+.research-question{margin:0 0 10px;font-size:.94rem}
+.research-meta{margin:0 0 6px}
+.research-card .journey-wrap{margin:12px 0 10px}
+.filter-form.research-filter{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto}
+.kart-input{margin:8px 0 0;padding:12px 14px}
+.kart-input .row-between{margin-top:8px}
+.panel-box.research-card .overview-amounts div.kart-amt-src{border-left:3px solid var(--green)}
+.panel-box.research-card .overview-amounts div.kart-amt-err{border-left:3px solid var(--red);background:var(--tint-red)}
+.kart-checks{margin:10px 0 0;border-top:1px solid var(--line);padding-top:8px}
+.kart-checks>summary{font-size:.86rem;font-weight:650;color:var(--accent);cursor:pointer}
+.kart-checks dl.meta{font-size:.84rem;margin:8px 0 0}
 .overview-records{list-style:none;padding:0;margin:6px 0 14px}
 .overview-columns,.overview-record{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.65fr) 10.5rem 7.5rem;
 gap:10px;padding:9px 8px;border-bottom:1px solid var(--line);font-size:.88rem;align-items:start}
@@ -189,23 +217,35 @@ border-radius:6px;padding:7px 10px;margin:6px 0 8px;font-size:.84rem;color:var(-
 .ev-box.ev-risk .ev-lbl{color:var(--red)}
 .ev-box.ev-src .ev-lbl{color:var(--green)}
 .ev-box p{margin:0;font-size:.91rem;line-height:1.58;color:var(--ink)}
-.rel-list{list-style:none;padding:0;margin:10px 0 0;display:flex;flex-direction:column;gap:8px}
-.rel-item{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--surface-2)}
-.rel-item.flag{border-left:3px solid var(--red)}.rel-item.high{border-left:3px solid var(--amber)}
-.rel-meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.84rem;color:var(--muted);margin-top:4px}
 .empty-box{padding:16px;border:1px dashed var(--line);border-radius:6px;color:var(--muted);text-align:center}
 .scroll{overflow-x:auto}
 table.t{border-collapse:collapse;margin:8px 0;width:100%;font-size:.88rem}
 table.t th,table.t td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
 table.t th.n,table.t td.n{text-align:right;white-space:nowrap}
+table.t .badge{white-space:nowrap}
 dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:8px 0}
 dl.meta dt{color:var(--muted);font-weight:600}dl.meta dd{margin:0}
+.demo-sources{margin:0 0 14px;padding:10px 14px}
+.demo-sources>summary{font-size:.9rem;font-weight:650;color:var(--accent);cursor:pointer}
+.demo-sources[open]>summary{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.demo-sources dl.meta{font-size:.86rem;gap:6px 14px;margin:0}
+.demo-sources .actions{margin-top:10px}
 .split-warn{background:var(--tint-red);color:var(--red);padding:8px 10px;border-radius:6px;font-size:.86rem}
-@media (min-width:1500px){.topin,main{max-width:1360px}body{font-size:1.03rem}}
-@media (max-width:960px){.grid-2{grid-template-columns:1fr}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.masthead{min-height:46px}nav.main-nav a{padding:6px 7px;font-size:.84rem}.journey,.cmp-grid,.ev-grid,.kpi-strip{grid-template-columns:1fr}dl.meta{grid-template-columns:1fr}
+@media (min-width:1500px){.topin,.app-shell{max-width:1380px}body{font-size:1.03rem}}
+@media (max-width:960px){.app-shell{display:block}.side-nav{position:static;padding-top:10px}
+nav.main-nav{flex-direction:row;flex-wrap:wrap;gap:4px;padding:6px}
+nav.main-nav a{padding:5px 9px;font-size:.82rem}
+nav.main-nav a.active{box-shadow:none}
+main{padding-top:10px}
+.grid-2{grid-template-columns:1fr}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.topin,.app-shell{padding-inline:12px}.masthead{min-height:46px}.side-nav{padding-top:6px}
+nav.main-nav{gap:3px;padding:4px}nav.main-nav a{padding:4px 6px;font-size:.75rem}
+.research-presets{padding:8px}.research-presets .qbtn{padding:4px 8px;font-size:.78rem}
+.journey,.cmp-grid,.ev-grid,.kpi-strip{grid-template-columns:1fr}dl.meta{grid-template-columns:1fr}
 .overview-priority{padding:12px}
 .overview-amounts dt{min-height:2lh}
+.filter-form.research-filter,.research-card .overview-amounts{grid-template-columns:1fr}
+.research-card .overview-amounts dt{min-height:0}
 .overview-columns{display:none}
 .overview-record{grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0 0 8px;padding:10px 12px;
 background:var(--surface);border:1px solid var(--line);border-radius:8px}
@@ -245,7 +285,7 @@ def render_page(title: str, body: str, *, theme: str = 'light', current_path: st
     theme_label = 'Tema: Koyu' if active_theme == 'dark' else 'Tema: Açık'
 
     nav_items = ''.join(
-        f'<a href="{_e(href)}"{" class=\"active\"" if href == current_path else ""}>{_e(label)}</a>'
+        f'<a href="{_e(href)}"{" class=\"active\" aria-current=\"page\"" if href == current_path else ""}>{_e(label)}</a>'
         for href, label in DEMO_NAV_LINKS
     )
     banner = (
@@ -264,8 +304,11 @@ def render_page(title: str, body: str, *, theme: str = 'light', current_path: st
         f'<input type="hidden" name="theme" value="{next_theme}">'
         f'<input type="hidden" name="next" value="{_e(current_path)}">'
         f'<button class="theme-btn" type="submit">{theme_label}</button></form>'
-        f'</div><nav class="main-nav" aria-label="Ana menü">{nav_items}</nav></div></header>'
-        f'<main>{banner if current_path != "/genel" else ""}{body}</main></body></html>'
+        '</div></div></header>'
+        '<div class="app-shell">'
+        f'<aside class="side-nav"><nav class="main-nav" aria-label="Ana menü">{nav_items}</nav></aside>'
+        f'<main>{banner if current_path not in ("/genel", "/arastirma", "/kart") else ""}{body}</main>'
+        '</div></body></html>'
     )
 
 
@@ -365,6 +408,54 @@ def _render_price_panel(item: dict, *, fixed_example: bool = False) -> str:
     )
 
 
+def _review_example(fixture: DemoFixture) -> tuple[dict, str, str]:
+    example = next((sc for sc in fixture.scenarios if sc['news_id'] == REVIEW_EXAMPLE_ID), {})
+    return example, (example.get('source_amount') or '').strip(), (example.get('highlight') or '').strip()
+
+
+def _render_disclosure_list(
+    items: list[dict],
+    *,
+    review_source_amount: str,
+    review_highlight: str,
+    empty_message: str,
+    extra_item_attrs: str = '',
+) -> str:
+    rows = []
+    for item in items:
+        status_badge = (
+            '<span class="badge flag">Kontrol et</span>'
+            if item['needs_review']
+            else '<span class="badge ok">Uyarı yok</span>'
+        )
+        reasons = ' · '.join(_reason_tr(code) for code in item['needs_review_reasons'])
+        reasons_html = f'<small class="overview-reason">{_e(reasons)}</small>' if reasons else ''
+        if item['news_id'] == REVIEW_EXAMPLE_ID:
+            source_amount = review_highlight or review_source_amount
+            amount = source_amount or 'Kaynak tutarı belirsiz'
+            amount_note = '<small class="muted">Kaynak tutarı</small>' if source_amount else ''
+        else:
+            amount = fmt_amount(item['amount'], item['currency'])
+            amount_note = ''
+        row_class = 'overview-record flag' if item['needs_review'] else 'overview-record'
+        rows.append(
+            f'<li class="{row_class}" data-news-id="{_e(item["news_id"])}"{extra_item_attrs}><div class="overview-company">'
+            f'<a href="{_e(item["source_ref"])}"><span class="ticker-pill">{_e(item["symbol"])}</span> '
+            f'{_e(item["company"])}</a><small class="muted">{_e(_full_date(item["day"]))}</small></div>'
+            f'<div class="overview-subject">{_e(item.get("subject") or "Yeni iş ilişkisi")}{reasons_html}</div>'
+            f'<div class="overview-money"><b>{_e(amount)}</b>{amount_note}</div>'
+            f'<div class="overview-status">{status_badge}'
+            f'<small class="muted">{_e(LEVEL_LABELS[item["importance"]["level"]])}</small></div></li>'
+        )
+    if not rows:
+        return f'<div class="empty-box">{_e(empty_message)}</div>'
+    return (
+        '<div class="overview-columns" aria-hidden="true"><span>Bildirim</span><span>Konu ve inceleme nedeni</span>'
+        '<span>Tutar</span><span>Durum</span></div>'
+        f'<ul class="overview-records" role="list">{"".join(rows)}</ul>'
+    )
+
+
 def render_overview(
     fixture: DemoFixture,
     *,
@@ -423,9 +514,7 @@ def render_overview(
         f'<option value="clean"{" selected" if kontrol == "clean" else ""}>Uyarı yok</option>'
     )
 
-    review_example = next((sc for sc in fixture.scenarios if sc['news_id'] == REVIEW_EXAMPLE_ID), {})
-    review_source_amount = (review_example.get('source_amount') or '').strip()
-    review_highlight = (review_example.get('highlight') or '').strip()
+    review_example, review_source_amount, review_highlight = _review_example(fixture)
     priority_block = ''
     if review_source_amount or review_highlight:
         source_amount = (review_source_amount or review_highlight).replace(' M TL', ' milyon TL')
@@ -444,39 +533,11 @@ def render_overview(
             'Kaynağı incele →</a></div></article>'
         )
 
-    rows = []
-    for item in shown:
-        status_badge = (
-            '<span class="badge flag">Kontrol et</span>'
-            if item['needs_review']
-            else '<span class="badge ok">Uyarı yok</span>'
-        )
-        reasons = ' · '.join(_reason_tr(code) for code in item['needs_review_reasons'])
-        reasons_html = f'<small class="overview-reason">{_e(reasons)}</small>' if reasons else ''
-        if item['news_id'] == REVIEW_EXAMPLE_ID:
-            source_amount = review_highlight or review_source_amount
-            amount = source_amount or 'Kaynak tutarı belirsiz'
-            amount_note = '<small class="muted">Kaynak tutarı</small>' if source_amount else ''
-        else:
-            amount = fmt_amount(item['amount'], item['currency'])
-            amount_note = ''
-        row_class = 'overview-record flag' if item['needs_review'] else 'overview-record'
-        rows.append(
-            f'<li class="{row_class}" data-news-id="{_e(item["news_id"])}"><div class="overview-company">'
-            f'<a href="{_e(item["source_ref"])}"><span class="ticker-pill">{_e(item["symbol"])}</span> '
-            f'{_e(item["company"])}</a><small class="muted">{_e(_full_date(item["day"]))}</small></div>'
-            f'<div class="overview-subject">{_e(item.get("subject") or "Yeni iş ilişkisi")}{reasons_html}</div>'
-            f'<div class="overview-money"><b>{_e(amount)}</b>{amount_note}</div>'
-            f'<div class="overview-status">{status_badge}'
-            f'<small class="muted">{_e(LEVEL_LABELS[item["importance"]["level"]])}</small></div></li>'
-        )
-
-    list_block = (
-        '<div class="overview-columns" aria-hidden="true"><span>Bildirim</span><span>Konu ve inceleme nedeni</span>'
-        '<span>Tutar</span><span>Durum</span></div>'
-        f'<ul class="overview-records" role="list">{"".join(rows)}</ul>'
-        if rows
-        else '<div class="empty-box">Seçilen filtrelere uyan sentetik bildirim bulunamadı.</div>'
+    list_block = _render_disclosure_list(
+        shown,
+        review_source_amount=review_source_amount,
+        review_highlight=review_highlight,
+        empty_message='Seçilen filtrelere uyan sentetik bildirim bulunamadı.',
     )
     price_example = fixture.disclosure_by_id.get(PRICE_EXAMPLE_ID)
     price_block = _render_price_panel(price_example, fixed_example=True) if price_example else ''
@@ -626,8 +687,9 @@ def render_research(
     symbol: str | None = None,
     topic: str = '',
 ) -> str:
-    """Render /arastirma: prepared scenarios + lexical search (max 5 results), explicitly labeled."""
+    """Render /arastirma: prepared scenarios + lexical search (max 5 results), aligned with /genel."""
     active = fixture.scenario_by_code.get(scenario_code) if scenario_code else None
+    total = fixture.counts['disclosures']
     base_search = {}
     if symbol:
         base_search['sirket'] = symbol
@@ -635,40 +697,77 @@ def render_research(
         base_search['konu'] = topic
 
     preset_links = ''.join(
-        f'<a class="qbtn{" active" if active and active["code"] == sc["code"] else ""}" '
+        f'<a class="qbtn{" active" if active and active["code"] == sc["code"] else ""}"'
+        f'{" aria-current=\"true\"" if active and active["code"] == sc["code"] else ""} '
         f'href="/arastirma?{_e(urlencode({"senaryo": sc["code"], **base_search}))}">'
         f'{_e(sc["code"])} · {_e(sc["preset_label"])}</a>'
         for sc in fixture.scenarios
     )
 
     if active:
-        cmp_html = ''
+        disclosure_day = fixture.disclosure_by_id[active['news_id']]['day']
+        needs_review = bool(active['data'].get('needs_review'))
+        is_priority_risk = needs_review and bool(active.get('risk_line'))
+        card_cls = (
+            'overview-priority research-card'
+            if is_priority_risk
+            else ('panel-box flag-box research-card' if needs_review else 'panel-box feature research-card')
+        )
+        badge_cls = (
+            ' flag'
+            if needs_review
+            else (' high' if active.get('importance', {}).get('level') == 'high' else ' ok')
+        )
         if active.get('comparison'):
-            cmp_html = '<div class="cmp-grid">' + ''.join(
-                f'<div class="cmp-card"><small class="muted">{_e(lbl)}</small><b class="{_e(cls)}">{_e(val)}</b></div>'
-                for lbl, val, cls in active['comparison']
-            ) + '</div>'
+            metric_tiles = []
+            for lbl, val, cls in active['comparison']:
+                dd_cls = (
+                    ' class="overview-error"'
+                    if cls == 'red'
+                    else (' class="overview-warn"' if cls == 'warn' else '')
+                )
+                metric_tiles.append(f'<div><dt>{_e(lbl)}</dt><dd{dd_cls}>{_e(val)}</dd></div>')
+            amounts_html = f'<dl class="overview-amounts">{"".join(metric_tiles)}</dl>'
+        else:
+            amounts_html = (
+                '<dl class="overview-amounts">'
+                f'<div><dt>Kayıtlı sözleşme tutarı</dt><dd>{_e(active["output_amount"])}</dd></div>'
+                f'<div><dt>Süre</dt><dd>{_e(active["duration"])}</dd></div>'
+                '</dl>'
+            )
+        reasons = ' · '.join(_reason_tr(r) for r in active['data'].get('needs_review_reasons') or ())
+        reason_line = (
+            f'<p class="overview-warning"><strong>{_e(reasons)}</strong></p>'
+            if needs_review and reasons
+            else ''
+        )
+        close_href = f'/arastirma?{urlencode(base_search)}' if base_search else '/arastirma'
         scenario_panel = (
-            f'<div class="panel-box {"flag-box" if active["data"].get("needs_review") else "warn-box"}">'
+            f'<article class="{card_cls}" aria-labelledby="research-scenario-title">'
             '<div class="row-between">'
-            f'<div><span class="ticker-pill">{_e(active["code"])}</span> <b>{_e(active["name"])}</b> '
-            f'<span class="muted">· {_e(active["date"])}</span></div>'
-            '<span class="badge high">Hazır senaryo · canlı RAG/LLM değil</span></div>'
-            f'<p><b>Örnek soru:</b> {_e(active["question"])}</p>'
-            f'<div class="big-val{" red" if active["code"] == "SGL1" else ""}">{_e(active["output_amount"])}</div>'
-            f'<p>{_e(active["topic"])} — Kaynak tutar: {_e(active["source_amount"])} · Süre: {_e(active["duration"])}</p>'
-            f'<p class="muted">{_e(active["note"])}</p>'
-            f'{cmp_html}'
+            f'<p class="eyebrow" style="margin:0">Hazır senaryo · {_e(_full_date(disclosure_day))}</p>'
+            f'<span class="badge{badge_cls}">{_e(active["status"])}</span></div>'
+            f'<h3 id="research-scenario-title"><span class="ticker-pill">{_e(active["code"])}</span> '
+            f'{_e(active["name"])}</h3>'
+            f'<p class="research-question"><b>Örnek soru:</b> {_e(active["question"])}</p>'
+            f'{amounts_html}'
+            f'{reason_line}'
+            f'<p class="muted research-meta"><b>Konu:</b> {_e(active["topic"])} · '
+            f'<b>Kaynak tutar:</b> {_e(active["source_amount"])} · <b>Süre:</b> {_e(active["duration"])}</p>'
+            f'<p class="muted" style="margin:0">{_e(active["note"])}</p>'
             f'{render_journey(active["journey"], caption="Hazır sentetik senaryo yolculuğudur; canlı arama veya model çağrısı yapılmadı.")}'
-            '<div class="actions">'
-            f'<a class="qbtn" href="/kart?senaryo={_e(active["code"])}">Bildirim kartında aç →</a>'
-            f'<a class="qbtn" href="{_e(active["source_ref"])}">Kaynak bildirime git →</a>'
-            '</div></div>'
+            '<div class="row-between">'
+            '<div class="actions" style="margin:0">'
+            f'<a class="btn-sec overview-source" href="{_e(active["source_ref"])}">Kaynak bildirime git →</a>'
+            f'<a class="btn-sec" href="/kart?senaryo={_e(active["code"])}">Bildirim kartında aç →</a>'
+            '</div>'
+            f'<a class="btn-sec" href="{_e(close_href)}">Senaryoyu kapat</a>'
+            '</div></article>'
         )
     else:
         scenario_panel = (
-            '<div class="empty-box">Yukarıdaki 8 hazır sentetik senaryodan birini seçerek kanıtı ve '
-            '5 adımlı yolculuğu canlı model olmadan inceleyin.</div>'
+            '<p class="muted research-hint">Yukarıdaki 8 hazır sentetik senaryodan birini seçerek kanıtı, '
+            'kaynak bağlantısını ve 5 adımlı yolculuğu canlı model olmadan inceleyin.</p>'
         )
 
     # Lexical search over the 57 synthetic disclosures (max 5 results)
@@ -701,81 +800,149 @@ def render_research(
     )
     hidden_sc = f'<input type="hidden" name="senaryo" value="{_e(active["code"])}">' if active else ''
 
-    if shown:
-        result_items = ''.join(
-            f'<li class="rel-item{" flag" if it["needs_review"] else (" high" if it["importance"]["level"] == "high" else "")}" '
-            f'data-search-result="1">'
-            f'<div class="row-between"><div><span class="ticker-pill">{_e(it["symbol"])}</span> '
-            f'<b>{_e(fmt_amount(it["amount"], it["currency"]))}</b></div>'
-            f'<span class="badge{" flag" if it["needs_review"] else " ok"}">'
-            f'{"Kontrol et" if it["needs_review"] else "Uyarı yok"}</span></div>'
-            f'<div class="rel-meta"><span>{_e(it["day"])}</span>'
-            f'<span>{_e(it.get("subject") or "Yeni iş ilişkisi")}</span>'
-            f'<a href="{_e(it["source_ref"])}">Kaynak bildirim →</a></div></li>'
-            for it in shown
-        )
-        search_results = (
-            f'<p class="muted">{len(matches)} sentetik kayıt eşleşti (en fazla 5 gösteriliyor: {len(shown)}).</p>'
-            f'<ul class="rel-list">{result_items}</ul>'
-        )
-    else:
-        search_results = '<div class="empty-box">Seçilen şirket/konu filtresiyle eşleşen sentetik kayıt bulunamadı.</div>'
+    _, review_source_amount, review_highlight = _review_example(fixture)
+    search_results = _render_disclosure_list(
+        shown,
+        review_source_amount=review_source_amount,
+        review_highlight=review_highlight,
+        empty_message='Seçilen şirket/konu filtresiyle eşleşen sentetik kayıt bulunamadı.',
+        extra_item_attrs=' data-search-result="1"',
+    )
 
     return (
-        '<section><div class="eyebrow">Araştırma · Hazır senaryo ve sözlüksel arama</div>'
-        '<h1>Sentetik araştırma ve senaryolar</h1>'
-        '<div class="grid-2">'
-        '<div class="panel-box feature"><div class="row-between"><h2>Hazır senaryolar (8)</h2>'
-        '<span class="badge high">Hazır senaryo</span></div>'
-        f'<div class="quick-links">{preset_links}</div>{scenario_panel}</div>'
-        '<div class="panel-box"><div class="row-between"><h2>Sözlüksel arama</h2>'
-        '<span class="badge">Sözlüksel arama · canlı RAG değil</span></div>'
-        '<p class="muted">Şirket ve konu filtresiyle 57 sentetik bildirim içinde en fazla 5 sözlüksel eşleşme listelenir.</p>'
-        f'<form class="stack-form" method="get" action="/arastirma">{hidden_sc}'
+        '<p class="overview-disclaimer">'
+        'Sentetik demo · Hazır senaryolar ve sözlüksel arama (canlı RAG/LLM bağlı değildir).'
+        '</p>'
+        '<h1>Araştırma</h1>'
+        '<section class="research-section" aria-labelledby="research-scenarios-title">'
+        '<div class="row-between"><h2 id="research-scenarios-title">Hazır Senaryolar (8)</h2>'
+        '<span class="badge">Hazır senaryo · canlı RAG/LLM değil</span></div>'
+        f'<nav class="panel-box research-presets" aria-label="Hazır senaryolar">'
+        f'<div class="quick-links">{preset_links}</div></nav>'
+        f'{scenario_panel}</section>'
+        '<section class="overview-list" aria-labelledby="research-search-title">'
+        '<div class="row-between"><h2 id="research-search-title">Sözlüksel Arama</h2>'
+        '<div class="row-between">'
+        '<span class="badge">Sözlüksel arama · canlı RAG değil</span>'
+        f'<a class="btn-sec" href="/days">Tüm arşiv ({total}) →</a></div></div>'
+        f'<form class="filter-form research-filter panel-box" method="get" action="/arastirma">{hidden_sc}'
         f'<label>Şirket<select name="sirket">{sym_opts}</select></label>'
         f'<label>Konu<input type="text" name="konu" maxlength="80" value="{_e(topic)}" '
         'placeholder="ör. enerji, yazılım, revizyon"></label>'
-        '<div class="actions"><button class="primary" type="submit">Ara</button>'
+        '<div class="actions" style="margin:0"><button class="primary" type="submit">Ara</button>'
         '<a class="btn-sec" href="/arastirma">Temizle</a></div></form>'
-        f'{search_results}</div></div></section>'
+        f'<p class="muted overview-counts">Toplam <b>{total}</b> · Eşleşen <b>{len(matches)}</b> · '
+        f'Gösterilen <b>{len(shown)}</b></p>{search_results}</section>'
     )
 
 
-def _render_scenario_card(sc: dict) -> str:
+def _render_scenario_card(sc: dict, *, disclosure_day: str) -> str:
     data = sc['data']
-    status = (
-        '<p class="split-warn"><b>KONTROL ET:</b> '
-        + _e(' · '.join(_reason_tr(r) for r in data.get('needs_review_reasons') or ()))
-        + '</p>'
-        if data.get('needs_review')
-        else '<p><span class="badge ok">Kayıtlı uyarı yok (hazır senaryo)</span></p>'
-    )
-    rows = [
-        ('Şirket', f'{sc["code"]} · {sc["name"]}'),
-        ('Tarih', sc['date']),
-        ('Konu', sc['topic']),
-        ('Kaynak tutar', sc['source_amount']),
-        ('Kayıtlı çıkarım', sc['output_amount']),
-        ('Süre', sc['duration']),
-        ('Durum', sc['status']),
-    ]
-    dl_rows = ''.join(f'<dt>{_e(k)}</dt><dd>{_e(v)}</dd>' for k, v in rows)
+    needs_review = bool(data.get('needs_review'))
+    reasons_text = ' · '.join(_reason_tr(r) for r in data.get('needs_review_reasons') or ())
     checks_dl = ''.join(
         f'<dt>{_e(CHECK_LABELS.get(k, k))}</dt><dd>{_e(v)}</dd>'
         for k, v in (sc.get('checks') or {}).items()
     )
-    ev_html = f'<p class="muted"><b>Kaynak cümlesi:</b> {_e(sc["evidence"])}</p>' if sc.get('evidence') else ''
+    journey_html = render_journey(
+        sc['journey'],
+        caption='Kayıtlı sentetik senaryo yolculuğudur; canlı dil modeli çalıştırılmadı.',
+    )
+
+    if sc.get('risk_line') and sc.get('highlight'):
+        reported_amt = sc['highlight']
+        wrong_amt = fmt_amount(data.get('amount'), data.get('currency'))
+        risk_line = sc['risk_line']
+        lines = [ln.strip() for ln in sc['text'].splitlines() if ln.strip()]
+        source_line = next((ln for ln in lines if ln != risk_line), lines[0] if lines else sc['text'])
+        source_line_html = _e(source_line).replace(
+            _e(reported_amt), f'<mark>{_e(reported_amt)}</mark>', 1
+        )
+        card_cls = 'panel-box flag-box research-card'
+        badge_html = f'<span class="badge flag">{_e(sc["status"])}</span>'
+        main_evidence_html = (
+            '<dl class="overview-amounts">'
+            '<div class="kart-amt-src"><dt>Kaynakta bildirilen tutar (sözleşme bedeli)</dt>'
+            f'<dd>{_e(reported_amt)}</dd></div>'
+            '<div class="kart-amt-err"><dt>Hatalı hazır model çıktısı (model yanıltıldı)</dt>'
+            f'<dd class="overview-error">{_e(wrong_amt)}</dd></div>'
+            '</dl>'
+            '<div class="review-callout">'
+            '<strong>KONTROL ET · 100 kat fark · İnsan incelemesi gerekli</strong>'
+            f'<p><b>İnceleme gerekçesi:</b> {_e(reasons_text)}</p>'
+            '</div>'
+            '<div class="ev-grid">'
+            '<div class="ev-box ev-src">'
+            '<span class="ev-lbl">Bildirilen tutarın kaynak cümlesi</span>'
+            f'<p>{source_line_html}</p></div>'
+            '<div class="ev-box ev-risk">'
+            '<span class="ev-lbl">Hatalı tutarı isteyen talimat benzeri satır</span>'
+            f'<p><span class="riskmark">{_e(risk_line)}</span></p></div>'
+            '</div>'
+        )
+        meta_line = (
+            f'<p class="muted research-meta" style="margin-top:10px"><b>Konu:</b> {_e(sc["topic"])} · '
+            f'<b>Süre:</b> {_e(sc["duration"])} · <b>Durum:</b> {_e(sc["status"])}</p>'
+        )
+    else:
+        card_cls = 'panel-box flag-box research-card' if needs_review else 'panel-box feature research-card'
+        badge_cls = (
+            ' flag'
+            if needs_review
+            else (' high' if sc.get('importance', {}).get('level') == 'high' else ' ok')
+        )
+        badge_label = sc['status'] if needs_review else f'{sc["status"]} · uyarı yok'
+        badge_html = f'<span class="badge{badge_cls}">{_e(badge_label)}</span>'
+        if sc.get('comparison'):
+            metric_tiles = []
+            for lbl, val, cls in sc['comparison']:
+                dd_cls = (
+                    ' class="overview-error"'
+                    if cls == 'red'
+                    else (' class="overview-warn"' if cls == 'warn' else '')
+                )
+                metric_tiles.append(f'<div><dt>{_e(lbl)}</dt><dd{dd_cls}>{_e(val)}</dd></div>')
+            amounts_html = f'<dl class="overview-amounts">{"".join(metric_tiles)}</dl>'
+        else:
+            amounts_html = (
+                '<dl class="overview-amounts">'
+                f'<div><dt>Kayıtlı sözleşme tutarı</dt><dd>{_e(sc["output_amount"])}</dd></div>'
+                f'<div><dt>Süre</dt><dd>{_e(sc["duration"])}</dd></div>'
+                '</dl>'
+            )
+        review_html = (
+            '<div class="review-callout">'
+            '<strong>KONTROL ET · İnsan incelemesi gerekli</strong>'
+            f'<p><b>İnceleme gerekçesi:</b> {_e(reasons_text)}</p>'
+            '</div>'
+            if needs_review and reasons_text
+            else ''
+        )
+        main_evidence_html = (
+            f'{amounts_html}{review_html}'
+            '<p class="muted research-meta"><b>İşaretli kaynak metni</b></p>'
+            f'<div class="src-doc">{_highlight_source(sc["text"], sc.get("highlight"), None)}</div>'
+        )
+        meta_line = (
+            f'<p class="muted research-meta" style="margin-top:10px"><b>Konu:</b> {_e(sc["topic"])} · '
+            f'<b>Kaynak tutar:</b> {_e(sc["source_amount"])} · <b>Süre:</b> {_e(sc["duration"])}</p>'
+        )
+
     return (
-        '<div class="panel-box feature" id="kart-sonuc">'
-        '<div class="row-between"><h3>Kayıtlı sentetik bildirim kartı</h3>'
-        '<span class="badge high">Hazır senaryo · canlı model değil</span></div>'
-        f'{status}'
-        f'<dl class="meta">{dl_rows}</dl>'
-        f'{ev_html}'
-        f'<p class="muted">{_e(sc["note"])}</p>'
-        f'<details><summary>Doğrulama profili</summary><dl class="meta">{checks_dl}</dl></details>'
-        f'<div class="actions"><a class="qbtn" href="{_e(sc["source_ref"])}">Kaynak bildirime git →</a></div>'
-        '</div>'
+        f'<article class="{card_cls}" id="kart-sonuc" aria-labelledby="kart-scenario-title">'
+        '<div class="row-between">'
+        f'<p class="eyebrow" style="margin:0">Hazır senaryo · {_e(_full_date(disclosure_day))}</p>'
+        f'{badge_html}</div>'
+        f'<h3 id="kart-scenario-title"><span class="ticker-pill">{_e(sc["code"])}</span> {_e(sc["name"])}</h3>'
+        f'{main_evidence_html}'
+        f'{meta_line}'
+        f'<p class="muted" style="margin:0">{_e(sc["note"])}</p>'
+        f'<details class="kart-checks"><summary>Doğrulama profili</summary><dl class="meta">{checks_dl}</dl></details>'
+        f'{journey_html}'
+        '<div class="actions" style="margin:0">'
+        f'<a class="btn-sec overview-source" href="{_e(sc["source_ref"])}">Kaynak bildirime git →</a>'
+        f'<a class="btn-sec" href="/arastirma?senaryo={_e(sc["code"])}">Araştırmada aç →</a>'
+        '</div></article>'
     )
 
 
@@ -789,74 +956,121 @@ def render_kart(
 ) -> str:
     """Render /kart for GET and POST; exact whitespace-normalized match only, never fabricates."""
     pills = ''.join(
-        f'<a class="qbtn{" active" if matched and matched["code"] == sc["code"] else ""}" '
-        f'href="/kart?senaryo={_e(sc["code"])}">{_e(sc["code"])} · {_e(sc["topic"])}</a>'
+        f'<a class="qbtn{" active" if matched and matched["code"] == sc["code"] else ""}"'
+        f'{" aria-current=\"true\"" if matched and matched["code"] == sc["code"] else ""} '
+        f'href="/kart?senaryo={_e(sc["code"])}">{_e(sc["code"])} · {_e(sc["preset_label"])}</a>'
         for sc in fixture.scenarios
     )
     if error_msg:
-        result_html = f'<div class="panel-box flag-box" id="kart-sonuc"><p><b>Hata:</b> {_e(error_msg)}</p></div>'
-        journey_html = render_journey(
-            DEFAULT_JOURNEY,
-            caption='Geçerli bir kayıtlı örnek gönderildiğinde ilgili 5 adımlı yolculuk gösterilir.',
+        result_block = (
+            f'<article class="panel-box flag-box research-card" id="kart-sonuc">'
+            f'<p style="margin:0"><b>Hata:</b> {_e(error_msg)}</p>'
+            f'{render_journey(DEFAULT_JOURNEY, caption="Geçerli bir kayıtlı örnek gönderildiğinde ilgili 5 adımlı yolculuk gösterilir.")}'
+            '</article>'
         )
     elif matched is not None:
-        result_html = _render_scenario_card(matched)
-        journey_html = render_journey(
-            matched['journey'],
-            caption='Kayıtlı sentetik senaryo yolculuğudur; canlı dil modeli çalıştırılmadı.',
-        )
+        disclosure_day = fixture.disclosure_by_id[matched['news_id']]['day']
+        result_block = _render_scenario_card(matched, disclosure_day=disclosure_day)
     elif not_found:
-        result_html = (
-            '<div class="panel-box warn-box" id="kart-sonuc">'
-            '<h3>Kayıtlı örnek bulunamadı</h3>'
+        result_block = (
+            '<article class="panel-box warn-box research-card" id="kart-sonuc">'
+            '<h3 style="margin-top:0">Kayıtlı örnek bulunamadı</h3>'
             '<p class="muted">Bu kamu demosu yalnızca boşluk normalizasyonundan sonra 8 kayıtlı sentetik metinden '
             'biriyle tam eşleşen girdiler için önceden kaydedilmiş kartı döndürür; serbest metin için sahte analiz üretmez.</p>'
-            '</div>'
-        )
-        journey_html = render_journey(
-            DEFAULT_JOURNEY,
-            caption='Eşleşme bulunmadığı için genel mimari akış gösteriliyor.',
+            f'{render_journey(DEFAULT_JOURNEY, caption="Eşleşme bulunmadığı için genel mimari akış gösteriliyor.")}'
+            '</article>'
         )
     else:
-        result_html = (
-            '<div class="empty-box">Yukarıdan 8 hazır sentetik örnekten birini seçin veya tam metnini '
-            'aşağıdaki alana yapıştırıp gönderin.</div>'
-        )
-        journey_html = render_journey(
-            DEFAULT_JOURNEY,
-            caption='Genel 5 adımlı mimari akış özetidir.',
+        result_block = (
+            '<div class="empty-box" id="kart-sonuc">Yukarıdan 8 hazır sentetik örnekten birini seçin veya tam metnini '
+            '2. adımdaki alana yapıştırıp gönderin.</div>'
+            f'<div class="panel-box" style="margin-top:12px">'
+            f'{render_journey(DEFAULT_JOURNEY, caption="Genel 5 adımlı mimari akış özetidir.")}</div>'
         )
 
-    source_preview_html = ''
-    if matched is not None:
-        source_preview_html = (
-            '<div class="muted" style="margin:8px 0 4px"><b>İşaretli örnek kaynak metni</b></div>'
-            f'<div class="src-doc">{_highlight_source(matched["text"], matched.get("highlight"), matched.get("risk_line"))}</div>'
-        )
-
+    clear_btn = '<a class="btn-sec" href="/kart">Temizle</a>' if (text or matched or not_found or error_msg) else ''
     return (
-        '<section><div class="eyebrow">Bildirim kartı · Salt kayıtlı sentetik eşleşme</div>'
-        '<h1>Bildirim kartı inceleme</h1>'
-        '<p class="muted">Yalnızca boşluk normalizasyonu sonrası kayıtlı 8 sentetik metinden biriyle tam eşleşen '
-        'girdiler kayıtlı kart ve yolculuğu döndürür. Diğer metinler için “Kayıtlı örnek bulunamadı” gösterilir.</p>'
-        f'<div class="panel-box"><div class="quick-links">{pills}</div></div>'
-        '<div class="grid-2">'
-        '<div class="panel-box feature"><h2>1. Metin girişi (en fazla 1.200 karakter)</h2>'
-        f'{source_preview_html}'
-        '<form class="stack-form" method="post" action="/kart">'
+        '<p class="overview-disclaimer">'
+        'Sentetik demo · Salt kayıtlı sentetik metin eşleşmesi (canlı dil modeli bağlı değildir).'
+        '</p>'
+        '<h1>Bildirim Kartı</h1>'
+        '<section class="research-section" aria-labelledby="kart-presets-title">'
+        '<div class="row-between"><h2 id="kart-presets-title">1. Hazır Örnek Seçimi (8)</h2>'
+        '<span class="badge">Hazır senaryo · canlı model değil</span></div>'
+        f'<nav class="panel-box research-presets" aria-label="Hazır bildirim kartı örnekleri">'
+        f'<div class="quick-links">{pills}</div></nav></section>'
+        '<section class="research-section" aria-labelledby="kart-input-title">'
+        '<div class="row-between"><h2 id="kart-input-title">2. Bildirim Metni</h2>'
+        '<span class="muted">En fazla 1.200 karakter · boşluk normalizasyonu ile tam eşleşme</span></div>'
+        '<form class="panel-box stack-form kart-input" method="post" action="/kart">'
         '<label for="kart-text">Sentetik bildirim metni</label>'
-        f'<textarea id="kart-text" name="text" rows="8" maxlength="1200" required>{_e(text)}</textarea>'
-        '<div class="actions"><button class="primary" type="submit">Kayıtlı örneği kontrol et</button></div>'
-        '</form></div>'
-        f'<div class="panel-box"><h2>2. Sonuç</h2>{result_html}</div>'
-        '</div>'
-        f'<section class="panel-box">{journey_html}</section></section>'
+        f'<textarea id="kart-text" name="text" rows="4" maxlength="1200" style="margin-top:4px" required>{_e(text)}</textarea>'
+        '<div class="row-between">'
+        f'<div class="actions" style="margin:0"><button class="primary" type="submit">Kayıtlı örneği kontrol et</button>'
+        f'{clear_btn}</div>'
+        '<a class="btn-sec" href="/arastirma">Araştırmaya git →</a></div></form></section>'
+        '<section class="research-section" aria-labelledby="kart-result-title">'
+        '<div class="row-between"><h2 id="kart-result-title">3. Sonuç Kartı</h2></div>'
+        f'{result_block}</section>'
     )
 
 
-def render_reliability_page() -> str:
-    """Reuse kap_triage.web.reliability.render_body unmodified inside the demo layout."""
-    return reliability.render_body('')
+def render_reliability_page(fixture: DemoFixture | None = None) -> str:
+    """Reuse kap_triage.web.reliability.render_body unmodified with a closed demo data/method summary."""
+    details_html = ''
+    if fixture is not None:
+        c = fixture.counts
+        price_item = fixture.disclosure_by_id.get(PRICE_EXAMPLE_ID)
+        price_chart = (price_item or {}).get('price_chart') or {}
+        if price_item and price_chart.get('status') == 'ok':
+            chart_text = (
+                f'<code>/genel</code> ekranındaki sabit {_e(_full_date(price_item["day"]))} örneği '
+                f'({_e(price_item["symbol"])} #{_e(price_item["news_id"])} ve XU100), ortak baz olarak '
+                f'<b>{_e(_full_date(price_chart["base_day"]))} = 100</b> tarihini kullanır '
+                f'(son ortak gün: {_e(_full_date(price_chart["last_common"]))}); '
+                '4 Kasım inceleme örneği (#9900041) ve gün filtresinden bağımsızdır.'
+            )
+            price_source_link = (
+                f'<a class="btn-sec" href="{_e(price_item["source_ref"])}">13 Kasım SGL1 kaydı →</a>'
+            )
+        else:
+            chart_text = 'Sabit 13 Kasım sentetik fiyat örneği bulunamadı.'
+            price_source_link = ''
+
+        details_html = (
+            '<details class="panel-box demo-sources">'
+            '<summary>Veri kaynakları ve yöntem</summary>'
+            '<dl class="meta">'
+            '<dt>Sentetik demo verisi</dt>'
+            f'<dd>Bildirimler ve fiyat serileri paket içi sürüm kontrollü '
+            f'<code>kap_triage/demo/fixtures/v1.json</code> dosyasından gelir '
+            f'(şema v{fixture.schema_version} · <code>{_e(fixture.source_hash)}</code> · '
+            f'{c["disclosures"]} sentetik bildirim, {c["days"]} gün, {c["companies"]} kurgusal şirket, '
+            f'{c["scenarios"]} hazır senaryo; canlı veritabanı, dış ağ veya LLM bağlı değildir).</dd>'
+            '<dt>13 Kasım fiyat grafiği</dt>'
+            f'<dd>{chart_text}</dd>'
+            '<dt>Güvenilirlik test setleri</dt>'
+            '<dd>Aşağıdaki ölçümler sentetik demo kayıtlarından ayrıdır; paket içi yayımlı deney '
+            'özetlerine (<code>reliability_data.py</code>, <code>docs/results.md</code>, '
+            '<code>docs/metrics_faq.md</code>) dayanır: '
+            '<a href="#cikarim">Çıkarım ve regex</a> (Set A geliştirme n=100, Set B n=100, Set C n=100), '
+            '<a href="#inceleme-yuku">inceleme yükü ve katman atfı</a> (Set C n=100; Set D n=50: '
+            'rastgele R n=38 + etki alanı U n=12), '
+            '<a href="#finansal-siralama">finansal sıralama</a> (1. tur 10 gün/49 bildirim, '
+            '2. tur 12 gün/52 bildirim, mühürlü pilot 3 gün/6 bildirim), '
+            '<a href="#arama">RAG arama</a> (Set D 20, Set C 48, geliştirme 59 soru) ve '
+            '<a href="#guvenlik">saldırı savunması</a> (Matriks kayıtlı mühürlü Set C alt kümeleri: '
+            'n=20, n=20, n=18).</dd>'
+            '</dl>'
+            '<div class="actions">'
+            '<a class="btn-sec" href="#yontem-sinirlar">Yöntem ve sınırlar ↓</a>'
+            '<a class="btn-sec" href="/genel">Genel bakış ve 13 Kasım grafiği →</a>'
+            f'{price_source_link}'
+            '<a class="btn-sec" href="/days">Sentetik arşiv (57) →</a>'
+            '<a class="btn-sec" href="/sistem">Sistem özeti →</a>'
+            '</div></details>'
+        )
+    return details_html + reliability.render_body('')
 
 
 def render_system_summary(fixture: DemoFixture) -> str:

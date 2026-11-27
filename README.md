@@ -28,11 +28,11 @@ This branch provides two separate web entry points so the interface can be demon
 
 ### Synthetic presentation demo (`kap_triage.demo.app:app`)
 
-![Synthetic presentation demo — /genel financial overview in dark theme](docs/img/demo_genel_dark.png)
+![Synthetic presentation demo — /genel financial overview in dark theme with left navigation](docs/img/demo_genel_dark.png)
 
-**1. Financial overview (`/genel`):** Shows up to five synthetic "Yeni İş İlişkisi" (new business relationship) disclosures in priority order. Analysts can filter by day, company, importance, and review status (`Gün`, `Şirket`, `Önem`, `Kontrol`). The `Kaynağı incele` link opens the 4 November SGL1 review example. The separate synthetic price chart for 13 November stays the same when the filters change.
+**1. Financial overview (`/genel`):** Uses a narrow left navigation menu starting with `Genel bakış`, highlights the 4 November SGL1 review example at the top (`Kaynağı incele →`), and lists up to five synthetic "Yeni İş İlişkisi" (new business relationship) disclosures in priority order. Analysts can filter by day, company, importance, and review status (`Gün`, `Şirket`, `Önem`, `Kontrol`). Further down the page, the separate 13 November synthetic price chart (common base `12 Kas 2026 = 100`) stays fixed when the filters change.
 
-![Synthetic presentation demo — SGL1 disclosure detail and human-review warning in dark theme](docs/img/demo_sgl1_dark.png)
+![Synthetic presentation demo — SGL1 disclosure detail and human-review warning in dark theme with left navigation](docs/img/demo_sgl1_dark.png)
 
 **2. Flagged hidden-instruction case (`/day/2026-11-04#s9900041`):** A **synthetic example** for the fictional company **SGL1** showing how the UI separates genuine source evidence from a misled model output:
 - **Reported source amount (left, green border):** `8,400,000 TL` (`8.400.000 TL`) — the contract value stated in the disclosure text, displayed as the primary figure.

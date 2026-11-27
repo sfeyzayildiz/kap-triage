@@ -488,7 +488,7 @@ def create_app(
             request,
             200,
             'Güvenilirlik ve Deneyler',
-            render.render_reliability_page(),
+            render.render_reliability_page(fixture),
             current_path='/guvenilirlik',
         )
 
