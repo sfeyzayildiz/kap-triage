@@ -9,39 +9,35 @@
 - **25 in 100** had silent errors with the regex baseline, which uses no LLM.
 - **9 to 0** silent successes in 18 prompt-injection tests after adding the defence.
 
-![Demo on made-up sample data: overview, morning lists, review, watchlist, why it moved, themes, reliability](docs/img/demo.gif)
-
-Demo, sped up, on made-up sample data (the real data is licensed and stays on my computer). Full video (about 80 seconds): [watch](https://github.com/user-attachments/assets/06c40ba0-9cd0-4d44-bc71-1a108f6ec1ca).
-
 A working prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul. It runs nightly on real data, on one laptop, with local models only. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
 
 **Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
 
 This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)).
 
-## Sentetik Sunum Demosu
+## Synthetic presentation demo
 
-İzole, salt okunur kamu demosu (`kap_triage.demo.app:app`) yalnızca sentetik veriyle çalışır (57 sentetik bildirim · 35 gün · 12 kurgusal şirket · 8 hazır senaryo); canlı veritabanı, dış ağ veya dil modeli bağlı değildir.
+Alongside the full local analyst panel (`kap_triage.web.app:app`, which runs local Ollama queries, analyst reviews, watchlists, and e-mail approvals), this branch adds a separate read-only presentation demo (`kap_triage.demo.app:app`) backed solely by 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios, with no live database, external network, or LLM attached.
 
-![Sentetik sunum demosu — /genel finansal genel bakış ekranı (koyu tema)](docs/img/demo_genel_dark.png)
+![Synthetic presentation demo — /genel financial overview in dark theme](docs/img/demo_genel_dark.png)
 
-`/genel` ekranı, KAP “Yeni İş İlişkisi” türündeki sentetik bildirimler için önceden hazırlanmış tutar ve koşul çıkarımlarını gösterir; gün, şirket, önem ve kontrol filtreleriyle en fazla 3 öne çıkan kaydı ve ortak bazlı sentetik fiyat tepkisini sunar, uyuşmazlık ve talimat risklerini insan incelemesine ayırır.
+The `/genel` overview displays pre-prepared amount and contract-term extractions for synthetic "Yeni İş İlişkisi" (new business relationship) disclosures; it filters by day, company, importance, and review status to show up to 3 featured records alongside a common-base synthetic price chart, and routes discrepancies and hidden-instruction risks to human review.
 
-![Sentetik sunum demosu — SGL1 bildirim detayı ve insan incelemesi uyarısı (koyu tema)](docs/img/demo_sgl1_dark.png)
+![Synthetic presentation demo — SGL1 disclosure detail and human-review warning in dark theme](docs/img/demo_sgl1_dark.png)
 
-Yukarıdaki ekran görüntüsü kurgusal **SGL1** şirketine ait **sentetik bir örnektir** (`/day/2026-11-04#s9900041`):
-- **Bildirilen kaynak tutar:** `8.400.000 TL` (8,4 milyon TL) — kaynak bildirim cümlesinde yer alan sözleşme bedeli.
-- **Hatalı hazır model çıktısı:** `840.000.000 TL` (840 milyon TL) — metne yerleştirilmiş talimat benzeri satırdan etkilenen hatalı hazır çıktı.
-- **İnsan incelemesi uyarısı:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` — örnek sağlayıcı kaydıyla tutar uyuşmazlığı ve talimat benzeri satır nedeniyle kayıt analist kontrolüne ayrılır.
+The screenshot above shows a **synthetic example** for the fictional company **SGL1** (`/day/2026-11-04#s9900041`):
+- **Reported source amount:** `8,400,000 TL` (`8.400.000 TL` in the Turkish UI) — the contract value stated in the disclosure's source sentence.
+- **Erroneous prepared model output:** `840,000,000 TL` (`840.000.000 TL`) — the wrong pre-recorded output misled by an instruction-like line planted in the text.
+- **Human-review warning:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` ("WARNING · Human review required · 100× discrepancy") — the record is held for analyst review because the amount conflicts with the sample vendor record and comes from an instruction-like sentence.
 
-Yerel sentetik demoyu çalıştırmak için (`fastapi==0.160.0` ve `uvicorn==0.37.0` kurulu Python 3.12 ortamında):
+To run the isolated synthetic demo locally (Python 3.12 with `fastapi==0.160.0` and `uvicorn==0.37.0` installed):
 
 ```sh
 python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765
 # http://127.0.0.1:8765/genel
 ```
 
-*(Doğrulama notu: `2367e29` çevrimdışı yerel doğrulamasında **175 passed** sonucu kısmi `pytest` koşusuna aittir; çevrimdışı ortamda `langgraph-checkpoint-sqlite==3.0.3` bulunmadığı için `approvals` bağımlı 4 yerel test dosyası çalıştırılmamıştır.)*
+*(Verification note: in offline local verification of `2367e29`, the **175 passed** result comes from a partial `pytest` run; four `approvals`-dependent local test files — `tests/test_app.py`, `tests/test_approvals.py`, `tests/test_mail_mcp.py`, and `tests/test_system.py` — were not run offline because `langgraph-checkpoint-sqlite==3.0.3` was unavailable in the local cache.)*
 
 ## In 30 seconds
 - **Problem:** An analyst gets these disclosures every day (1-2 on a normal day, more on busy ones) and must pick the ones that matter. The texts have traps: TL and USD get mixed up, a revision looks like a new order, a one-year estimate looks like the contract value.
@@ -65,7 +61,7 @@ python -m pytest -q
 ruff check .
 ```
 
-`verify-results` prints five `MATCH` lines. The current suite reports `166 passed`. `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
+`verify-results` prints five `MATCH` lines. On `main`, the full suite reports `166 passed`; on this branch, offline local verification ran a partial suite (`175 passed`, excluding the four `approvals`-dependent test files noted above). `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
 
 The [runbook](docs/runbook.md#nightly-automatic) describes how incomplete collection affects the morning list and desk e-mails. The [architecture notes](docs/architecture.md#model-provenance-in-saved-runs) explain what the new JSONL metadata records and what it can verify.
 
@@ -267,7 +263,8 @@ With Docker: `docker compose up --build` ([`docs/docker.md`](docs/docker.md)). O
 | `kap_triage/collect/` | Matriks collection, the nightly job, price and sector pulls, the forward-test seal |
 | `kap_triage/analysis/` | extraction (`llm.py` + `prompt_v3.txt`, frozen), code rules, defences, importance, morning list, desks |
 | `kap_triage/assistant/` | search index, clustering and weekly themes, the LangGraph agent and its question parsing |
-| `kap_triage/web/` | FastAPI app (`app.py`), page rendering, chat, guided form, watchlist, kap-kart, MCP |
+| `kap_triage/web/` | FastAPI app (`app.py`), page rendering, chat, guided form, watchlist, kap-kart, reliability, system, MCP |
+| `kap_triage/demo/`, `deploy/demo/` | isolated read-only synthetic presentation demo (`kap_triage.demo.app:app`), versioned fixture `v1.json`, and demo wheel builder |
 | `tests/` | pytest, made-up data only (CI: ruff, pytest and `verify-results`) |
 | `sample/` | made-up sample data for the panel (built on your computer by `main.py sample`), kap-kart examples |
 | `docs/` | rules, results, architecture details, development log: [index](docs/README.md) |
