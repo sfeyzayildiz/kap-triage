@@ -75,20 +75,18 @@ def overview_svg(symbol, data, *, label_outside=False):
     for tick in (hi - pad_v, 100.0, lo + pad_v):
         yy = y(tick)
         is_base = abs(tick - 100.0) < 1e-6
-        stroke_style = (
-            'stroke:var(--line);stroke-width:1.4'
-            if is_base
-            else 'stroke:var(--line);stroke-width:1;stroke-dasharray:3 4'
+        stroke = 'stroke-width="1.4"' if is_base else 'stroke-width="1" stroke-dasharray="3 4"'
+        parts.append(
+            f'<line x1="{OPAD_L}" x2="{OW - OPAD_R}" y1="{yy:.1f}" y2="{yy:.1f}" stroke="var(--line)" {stroke}/>'
         )
-        parts.append(f'<line x1="{OPAD_L}" x2="{OW - OPAD_R}" y1="{yy:.1f}" y2="{yy:.1f}" style="{stroke_style}"/>')
         parts.append(
             f'<text x="{OPAD_L - 6}" y="{yy + 4:.1f}" text-anchor="end" '
-            f'style="fill:var(--muted);font-size:var(--price-label-size,11px)">{tick:.0f}</text>'
+            f'fill="var(--muted)" font-size="var(--price-label-size,11px)">{tick:.0f}</text>'
         )
     mx = x(mark_i)
     parts.append(
         f'<line x1="{mx:.1f}" x2="{mx:.1f}" y1="{pad_t}" y2="{oh - OPAD_B}" '
-        'style="stroke:var(--amber);stroke-width:1.6;stroke-dasharray:4 3"/>'
+        'stroke="var(--amber)" stroke-width="1.6" stroke-dasharray="4 3"/>'
     )
     if label_outside:
         if mx < OPAD_L + 75:
@@ -104,23 +102,23 @@ def overview_svg(symbol, data, *, label_outside=False):
         lbl_y = pad_t + 11
     parts.append(
         f'<text x="{lbl_x:.1f}" y="{lbl_y}" text-anchor="{lbl_anchor}" '
-        'style="fill:var(--amber);font-size:var(--price-label-size,11px);font-weight:600">'
+        'fill="var(--amber)" font-size="var(--price-label-size,11px)" font-weight="600">'
         f'Tepki günü ({_escape(_short_date(data["reaction_day"]))})</text>'
     )
     for seg in data['index_segments']:
         if len(seg) >= 2:
             parts.append(
                 f'<polyline points="{pts_str(seg)}" '
-                'style="fill:none;stroke:var(--price-index,var(--muted));stroke-width:1.8;stroke-dasharray:5 3"/>'
+                'fill="none" stroke="var(--price-index,var(--muted))" stroke-width="1.8" stroke-dasharray="5 3"/>'
             )
         else:
             i, v = seg[0]
             parts.append(
-                f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="2.5" style="fill:var(--price-index,var(--muted))"/>'
+                f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="2.5" fill="var(--price-index,var(--muted))"/>'
             )
     parts.append(
         f'<polyline points="{pts_str(list(enumerate(v for _, v in s)))}" '
-        'style="fill:none;stroke:var(--price-stock,var(--accent));stroke-width:2.4"/>'
+        'fill="none" stroke="var(--price-stock,var(--accent))" stroke-width="2.4"/>'
     )
     x_ticks = [(0, _short_date(s[0][0]), 'start'), (n - 1, _short_date(s[-1][0]), 'end')]
     if 1 < mark_i < n - 2:
@@ -128,7 +126,7 @@ def overview_svg(symbol, data, *, label_outside=False):
     for i, text, anchor in x_ticks:
         parts.append(
             f'<text x="{x(i):.1f}" y="{oh - 10}" text-anchor="{anchor}" '
-            f'style="fill:var(--muted);font-size:var(--price-label-size,11px)">{_escape(text)}</text>'
+            f'fill="var(--muted)" font-size="var(--price-label-size,11px)">{_escape(text)}</text>'
         )
     parts.append('</svg>')
     return ''.join(parts)

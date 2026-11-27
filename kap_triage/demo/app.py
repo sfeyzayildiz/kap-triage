@@ -3,8 +3,8 @@
 Security and operational boundaries:
 - Completely separate from kap_triage.web.app and kap_triage.web.system (never imported or mounted).
 - Validates the versioned synthetic fixture (v1.json) at startup; invalid fixtures halt startup.
-- Strict Host allowlist and exact Origin validation for POST requests BEFORE reading the body.
-  HTTPS supports the configured origin allowlist. HTTP is limited to same-origin loopback requests.
+- Strict Host allowlist and exact Origin validation for POST requests before reading the body.
+  KAP_DEMO_PUBLIC=1 requires explicit HTTPS configuration. HTTP POSTs are local-loopback only.
 - Strict security headers (CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff,
   Referrer-Policy: strict-origin) on every response including errors.
 - __Host-kap_demo_theme cookie with Secure, HttpOnly, SameSite=Strict, Path=/, no Domain.
@@ -17,11 +17,14 @@ Security and operational boundaries:
   Run with Uvicorn access logging disabled and keep query strings out of any reverse proxy logs.
 """
 
+import base64
+import hashlib
 import json
 import os
 import re
+from html import escape
 from pathlib import Path
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -31,7 +34,11 @@ from kap_triage.demo.fixture import DemoFixture, load_fixture
 from kap_triage.demo import render
 from kap_triage.web.demo_render import normalize_text
 
-CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+_CSS_HASH = base64.b64encode(hashlib.sha256(render.DEMO_CSS.encode('utf-8')).digest()).decode('ascii')
+CSP = (
+    f"default-src 'none'; style-src 'sha256-{_CSS_HASH}'; style-src-attr 'none'; "
+    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
 HTML_CT = 'text/html; charset=utf-8'
 JSON_CT = 'application/json; charset=utf-8'
 THEME_COOKIE = '__Host-kap_demo_theme'
@@ -49,7 +56,8 @@ MAX_CONCURRENT_POST = 8
 _DEFAULT_HOSTS = ('127.0.0.1', 'localhost', 'testserver')
 _LOCAL_HTTP_HOSTS = frozenset({'127.0.0.1', 'localhost'})
 _LOOPBACK_PEERS = frozenset({'127.0.0.1', '::1'})
-_HOST_CHARS_RE = re.compile(r'^[A-Za-z0-9.\-:]+$')
+_HOST_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+_HOST_RE = re.compile(rf'{_HOST_LABEL}(?:\.{_HOST_LABEL})*(?::[0-9]{{1,5}})?', re.ASCII)
 _BAD_PCT_RE = re.compile(r'%(?![0-9A-Fa-f]{2})')
 _DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
 _SYM_RE = re.compile(r'^[A-Z0-9]{1,10}\Z')
@@ -60,7 +68,7 @@ _ALLOWED_QUERY_KEYS = {
     '/': frozenset(),
     '/genel': frozenset({'gun', 'sirket', 'onem', 'kontrol', 'fiyat'}),
     '/days': frozenset(),
-    '/arastirma': frozenset({'senaryo', 'sirket', 'konu'}),
+    '/arastirma': frozenset({'senaryo', 'sirket'}),
     '/kart': frozenset({'senaryo'}),
     '/guvenilirlik': frozenset(),
     '/sistem': frozenset(),
@@ -87,70 +95,53 @@ def _has_forbidden_ctrl(value: str, *, allow_newlines: bool = False) -> bool:
     return False
 
 
-def _parse_allowed_hosts(raw: str | None) -> frozenset[str]:
-    if not raw:
-        return frozenset(_DEFAULT_HOSTS)
-    hosts = [h.strip().lower() for h in raw.split(',') if h.strip()]
-    return frozenset(hosts) if hosts else frozenset(_DEFAULT_HOSTS)
+def _configured_values(env_key: str) -> frozenset[str]:
+    return frozenset(part.strip().lower() for part in os.environ.get(env_key, '').split(',') if part.strip())
 
 
-def _parse_allowed_origins(raw: str | None) -> frozenset[str] | None:
-    if not raw:
+def _valid_host(host: str) -> bool:
+    if len(host) > 255 or not _HOST_RE.fullmatch(host):
+        return False
+    _, _, port = host.partition(':')
+    return not port or (not port.startswith('0') and int(port) <= 65535)
+
+
+def _allowed_host(request: Request, hosts: frozenset[str], *, public_mode: bool) -> str | None:
+    values = request.headers.getlist('host')
+    if len(values) != 1 or not _valid_host(host := values[0].lower()):
         return None
-    origins = [o.strip().lower() for o in raw.split(',') if o.strip()]
-    return frozenset(origins) if origins else None
-
-
-def _host_allowed(host_header: str | None, allowed_hosts: frozenset[str]) -> tuple[bool, str]:
-    if not host_header or len(host_header) > 255 or not _HOST_CHARS_RE.match(host_header):
-        return False, ''
-    raw = host_header.strip().lower()
-    if raw in allowed_hosts:
-        return True, raw
-    # Allow explicit port on an allowlisted hostname (e.g. localhost:8000)
-    if ':' in raw:
-        hostname, port = raw.rsplit(':', 1)
-        if port.isdigit() and 1 <= int(port) <= 65535 and hostname in allowed_hosts:
-            return True, raw
-    return False, ''
+    if host in hosts:
+        return host
+    # Local runs may use an arbitrary loopback port. Public authorities must match exactly.
+    hostname, _, port = host.partition(':')
+    if not public_mode and port and hostname in _LOCAL_HTTP_HOSTS and hostname in hosts:
+        return host
+    return None
 
 
 def _post_origin_ok(
     request: Request,
     canonical_host: str,
-    allowed_origins: frozenset[str] | None,
+    allowed_origins: frozenset[str],
+    *,
+    public_mode: bool,
 ) -> bool:
     """Validate a single HTTPS origin or require an exact origin on direct loopback HTTP."""
     origin_values = request.headers.getlist('origin')
     if len(origin_values) != 1:
         return False
     origin = origin_values[0]
-    if not origin or len(origin) > 300 or any(c.isspace() for c in origin):
-        return False
     if origin.startswith('http://'):
         return (
-            request.scope.get('scheme') == 'http'
+            not public_mode
+            and request.scope.get('scheme') == 'http'
             and canonical_host.partition(':')[0] in _LOCAL_HTTP_HOSTS
             and request.client is not None
             and request.client.host in _LOOPBACK_PEERS
             and origin == f'http://{canonical_host}'
         )
-    try:
-        parsed = urlparse(origin)
-    except ValueError:
-        return False
-    if parsed.scheme != 'https':
-        return False
-    if not parsed.netloc or parsed.username is not None or parsed.password is not None:
-        return False
-    if parsed.path != '' or parsed.params or parsed.query or parsed.fragment:
-        return False
-    expected_exact = f'https://{parsed.netloc.lower()}'
-    if origin != expected_exact:
-        return False
-    if allowed_origins is not None:
-        return origin in allowed_origins
-    return parsed.netloc.lower() == canonical_host
+    # Compare the browser's HTTPS Origin to Host directly. TLS can terminate at the ingress.
+    return origin == f'https://{canonical_host}' and (not allowed_origins or origin in allowed_origins)
 
 
 def _safe_redirect_target(value: str | None, valid_days: set[str]) -> str:
@@ -230,14 +221,21 @@ async def _read_strict_form(request: Request, allowed_keys: frozenset[str]) -> d
     encodings = [v.strip().lower() for v in request.headers.getlist('content-encoding') if v.strip()]
     if encodings and any(enc != 'identity' for enc in encodings):
         raise _BadInput(415, 'Desteklenmeyen Content-Encoding.')
-    ctype = (request.headers.get('content-type') or '').split(';', 1)[0].strip().lower()
+    content_types = request.headers.getlist('content-type')
+    if len(content_types) > 1:
+        raise _BadInput(400, 'Yinelenen Content-Type başlığı.')
+    ctype = content_types[0].split(';', 1)[0].strip().lower() if content_types else ''
     if ctype != 'application/x-www-form-urlencoded':
         raise _BadInput(415, 'Yalnızca application/x-www-form-urlencoded desteklenir.')
-    cl = request.headers.get('content-length')
-    if cl is not None:
+    lengths = request.headers.getlist('content-length')
+    if len(lengths) > 1:
+        raise _BadInput(400, 'Yinelenen Content-Length başlığı.')
+    if lengths:
+        cl = lengths[0]
         if not (cl.isascii() and cl.isdigit()):
             raise _BadInput(400, 'Geçersiz Content-Length başlığı.')
-        if int(cl) > MAX_BODY_BYTES:
+        digits = cl.lstrip('0') or '0'
+        if len(digits) > len(str(MAX_BODY_BYTES)) or int(digits) > MAX_BODY_BYTES:
             raise _BadInput(413, 'İstek gövdesi 16 KiB sınırını aşıyor.')
     chunks = bytearray()
     async for chunk in request.stream():
@@ -276,24 +274,33 @@ def create_app(
     fixture_path: Path | str | None = None,
     allowed_hosts: frozenset[str] | None = None,
     allowed_origins: frozenset[str] | None = None,
+    public_mode: bool | None = None,
     max_concurrent_content: int = MAX_CONCURRENT_CONTENT,
     max_concurrent_post: int = MAX_CONCURRENT_POST,
 ) -> FastAPI:
     """Create and validate the isolated synthetic public demo FastAPI app."""
     fixture: DemoFixture = load_fixture(fixture_path)
-    hosts = allowed_hosts if allowed_hosts is not None else _parse_allowed_hosts(os.environ.get('KAP_DEMO_ALLOWED_HOSTS'))
-    origins = (
-        allowed_origins
-        if allowed_origins is not None
-        else _parse_allowed_origins(os.environ.get('KAP_DEMO_ALLOWED_ORIGINS'))
-    )
+    hosts = allowed_hosts if allowed_hosts is not None else _configured_values('KAP_DEMO_ALLOWED_HOSTS')
+    origins = allowed_origins if allowed_origins is not None else _configured_values('KAP_DEMO_ALLOWED_ORIGINS')
+    if public_mode is None:
+        mode = os.environ.get('KAP_DEMO_PUBLIC')
+        if mode not in (None, '0', '1'):
+            raise ValueError('KAP_DEMO_PUBLIC must be 0 or 1')
+        public_mode = mode == '1' or (mode is None and bool(hosts - frozenset(_DEFAULT_HOSTS) or origins))
+    if any(not _valid_host(host) for host in hosts):
+        raise ValueError('Demo Host allowlist contains an invalid authority')
+    if public_mode and (not hosts or not origins):
+        raise ValueError('Public demo requires explicit Host and HTTPS Origin allowlists')
+    if origins - {f'https://{host}' for host in hosts}:
+        raise ValueError('Every configured demo Origin must be HTTPS and match an allowed Host')
+    hosts = hosts or frozenset(_DEFAULT_HOSTS)
     valid_days = set(fixture.day_by_id.keys())
     valid_symbols = set(fixture.company_by_symbol.keys())
 
     # Per-worker in-memory concurrency counters (not shared user state).
     state = {'content': 0, 'post': 0}
 
-    demo_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    demo_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     demo_app.state.fixture = fixture
 
     def _html_response(
@@ -309,20 +316,22 @@ def create_app(
         theme, has_cookie = _read_theme(request)
         must_no_store = no_store or has_cookie or bool(request.scope.get('query_string')) or request.method == 'POST'
         doc = render.render_page(title, body_html, theme=theme, current_path=current_path)
+        headers = _security_headers(HTML_CT, no_store=must_no_store, cookie=cookie)
+        headers['Vary'] = 'Cookie'
         return Response(
             doc.encode('utf-8'),
             status_code=status_code,
-            headers=_security_headers(HTML_CT, no_store=must_no_store, cookie=cookie),
+            headers=headers,
         )
 
     def _error_response(request: Request, status_code: int, message: str) -> Response:
-        body = f'<section class="panel-box flag-box"><h1>Hata ({status_code})</h1><p>{message}</p></section>'
+        body = f'<section class="panel-box flag-box"><h1>Hata ({status_code})</h1><p>{escape(message)}</p></section>'
         return _html_response(request, status_code, f'Hata {status_code}', body, current_path='/', no_store=True)
 
     @demo_app.middleware('http')
     async def security_and_limits(request: Request, call_next):
-        ok_host, canonical_host = _host_allowed(request.headers.get('host'), hosts)
-        if not ok_host:
+        canonical_host = _allowed_host(request, hosts, public_mode=public_mode)
+        if canonical_host is None:
             return _error_response(request, 403, 'İzin verilmeyen Host başlığı.')
 
         raw_query = request.scope.get('query_string', b'')
@@ -330,10 +339,10 @@ def create_app(
             return _error_response(request, 414, 'Sorgu dizisi 2 KiB sınırını aşıyor.')
 
         is_post = request.method == 'POST'
-        if is_post and not _post_origin_ok(request, canonical_host, origins):
+        if is_post and not _post_origin_ok(request, canonical_host, origins, public_mode=public_mode):
             return _error_response(request, 403, 'POST için izinli bir Origin gerekir. HTTP yalnızca yerel kullanım içindir.')
 
-        is_health = request.url.path == '/healthz' and request.method == 'GET'
+        is_health = request.scope['path'] == '/healthz' and request.method == 'GET'
         acquired_content = False
         acquired_post = False
         try:
@@ -430,24 +439,33 @@ def create_app(
             current_path='/days',
         )
 
-    @demo_app.get('/arastirma')
-    async def research_page(request: Request):
-        q = _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/arastirma'])
-        senaryo = q.get('senaryo') or None
+    def _research_response(request: Request, params: dict[str, str]) -> Response:
+        senaryo = params.get('senaryo') or None
         if senaryo is not None:
             senaryo = senaryo.strip().upper()
             if senaryo not in fixture.scenario_by_code:
                 raise _BadInput(400, 'Geçersiz hazır senaryo kodu.')
-        symbol = q.get('sirket') or None
+        symbol = params.get('sirket') or None
         if symbol is not None:
             symbol = symbol.strip().upper()
             if not _SYM_RE.match(symbol) or symbol not in valid_symbols:
                 raise _BadInput(400, 'Geçersiz şirket filtresi.')
-        konu = (q.get('konu') or '').strip()
+        konu = params.get('konu', '').strip()
         if len(konu) > MAX_TOPIC_CHARS:
             raise _BadInput(400, 'Konu filtresi en fazla 80 karakter olabilir.')
         body = render.render_research(fixture, scenario_code=senaryo, symbol=symbol, topic=konu)
         return _html_response(request, 200, 'Araştırma', body, current_path='/arastirma')
+
+    @demo_app.get('/arastirma')
+    async def research_page(request: Request):
+        params = _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/arastirma'])
+        return _research_response(request, params)
+
+    @demo_app.post('/arastirma')
+    async def research_post(request: Request):
+        _parse_strict_query(request.scope.get('query_string', b''), frozenset())
+        form = await _read_strict_form(request, frozenset({'senaryo', 'sirket', 'konu'}))
+        return _research_response(request, form)
 
     @demo_app.get('/kart')
     async def kart_get(request: Request):

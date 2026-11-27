@@ -1,19 +1,30 @@
 """Comprehensive tests for Phase 5B isolated synthetic public demo."""
 
 import asyncio
+import base64
 import copy
+import hashlib
 import json
 import logging
 import re
+import subprocess
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 from fastapi.testclient import TestClient
 import pytest
 
 from kap_triage.demo import app as demo_app_module
 from kap_triage.demo.app import CSP, THEME_COOKIE, create_app
-from kap_triage.demo.fixture import DEFAULT_FIXTURE_PATH, FixtureError, load_fixture, validate_fixture_dict
+from kap_triage.demo.fixture import (
+    DEFAULT_FIXTURE_PATH,
+    FixtureError,
+    build_overview_svg_data,
+    load_fixture,
+    validate_fixture_dict,
+)
+from kap_triage.web.demo_render import overview_svg
 
 HTTPS_ORIGIN = 'https://testserver'
 FORM_HEADERS = {'Origin': HTTPS_ORIGIN, 'Content-Type': 'application/x-www-form-urlencoded'}
@@ -103,6 +114,47 @@ def test_routes_and_headers(client):
     missing_day = client.get('/day/2026-01-01')
     assert missing_day.status_code == 404
     _assert_security_headers(missing_day, expect_no_store=True)
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_csp_hash_matches_rendered_styles_for_both_themes(client, theme):
+    client.cookies.set(THEME_COOKIE, theme)
+    scenario = load_fixture().scenario_by_code['SGL1']
+    responses = [
+        (client.get(path), 200, '')
+        for path in ('/', '/genel', '/days', '/day/2026-11-04', '/arastirma?senaryo=SGL1',
+                     '/kart?senaryo=SGL1', '/guvenilirlik', '/sistem')
+    ]
+    responses.extend([
+        (client.get('/missing'), 404, ''),
+        (client.get('/genel?fiyat=9900055'), 200, '<svg class="price-svg"'),
+        (client.post('/kart', data={'text': scenario['text']}, headers=FORM_HEADERS), 200, 'class="kart-amt-src"'),
+        (client.post('/arastirma', data={'konu': 'tıbbi'}, headers=FORM_HEADERS), 200, 'data-search-result="1"'),
+    ])
+    for response, status, marker in responses:
+        assert response.status_code == status
+        assert marker in response.text
+        _assert_security_headers(response, expect_no_store=True)
+        assert response.headers['vary'] == 'Cookie'
+        assert f'data-theme="{theme}"' in response.text
+        css, = re.findall(r'<style>(.*?)</style>', response.text, re.DOTALL)
+        digest = base64.b64encode(hashlib.sha256(css.encode('utf-8')).digest()).decode('ascii')
+        csp = response.headers['content-security-policy'].split('; ')
+        assert f"style-src 'sha256-{digest}'" in csp
+        assert "style-src-attr 'none'" in csp
+        assert 'unsafe-inline' not in response.headers['content-security-policy']
+        assert not re.search(r'<[^>]+\sstyle\s*=', response.text, re.IGNORECASE)
+
+
+@pytest.mark.parametrize('method, path', [
+    ('GET', '/genel/'), ('GET', '/day/2026-11-04/'), ('POST', '/arastirma/'), ('POST', '/tema/'),
+    ('GET', '/docs'), ('GET', '/openapi.json'), ('GET', '/api/v1/days'),
+])
+def test_only_registered_routes_without_slash_redirects(client, method, path):
+    response = client.request(method, path, headers=FORM_HEADERS, follow_redirects=False)
+    assert response.status_code == 404
+    assert 'location' not in response.headers
+    _assert_security_headers(response, expect_no_store=True)
 
 
 def test_overview_all_days_counts_priority_and_fixed_chart(client):
@@ -270,7 +322,7 @@ def test_research_scenarios_and_lexical_search(client):
     assert base.text.count('data-search-result="1"') == 5
     assert all(f'href="/arastirma?senaryo={sc["code"]}"' in base.text for sc in fx.scenarios)
 
-    r = client.get('/arastirma?senaryo=SGL1&konu=sözleşme')
+    r = client.post('/arastirma', data={'senaryo': 'SGL1', 'konu': 'sözleşme'}, headers=FORM_HEADERS)
     assert r.status_code == 200
     _assert_security_headers(r, expect_no_store=True)
     assert 'Hazır senaryo' in r.text
@@ -282,7 +334,11 @@ def test_research_scenarios_and_lexical_search(client):
     assert '<input type="hidden" name="senaryo" value="SGL1">' in r.text
     assert 'href="/day/2026-11-04#s9900041">Kaynak bildirime git' in r.text
     assert 'href="/kart?senaryo=SGL1">Bildirim kartında aç' in r.text
-    assert 'href="/arastirma?konu=s%C3%B6zle%C5%9Fme">Senaryoyu kapat</a>' in r.text
+    assert 'form="research-context">Senaryoyu kapat</button>' in r.text
+    assert 'form="research-context" name="senaryo" value="SVN1"' in r.text
+    assert 'name="konu" value="sözleşme"' in r.text
+    assert not re.search(r'href="[^"]*konu=', r.text)
+    assert not r.request.url.query
 
     clean_sc = client.get('/arastirma?senaryo=SVN1')
     assert clean_sc.status_code == 200
@@ -298,7 +354,7 @@ def test_research_scenarios_and_lexical_search(client):
     assert 'class="overview-warn"' in flagged_sc.text
     assert 'href="/day/2026-11-09#s9900047">Kaynak bildirime git' in flagged_sc.text
 
-    sgl1_search = client.get('/arastirma?sirket=SGL1&konu=tıbbi')
+    sgl1_search = client.post('/arastirma', data={'sirket': 'SGL1', 'konu': 'tıbbi'}, headers=FORM_HEADERS)
     assert sgl1_search.status_code == 200
     assert 'Toplam <b>57</b> · Eşleşen <b>3</b> · Gösterilen <b>3</b>' in sgl1_search.text
     assert re.findall(r'data-news-id="([^"]+)"', sgl1_search.text) == ['9900055', '9900041', '9900020']
@@ -312,7 +368,7 @@ def test_research_scenarios_and_lexical_search(client):
     assert '8.400.000 TL</b><small class="muted">Kaynak tutarı' in row_sgl1
     assert '840.000.000' not in row_sgl1
 
-    empty = client.get('/arastirma?sirket=SVN1&konu=eslesmeyen')
+    empty = client.post('/arastirma', data={'sirket': 'SVN1', 'konu': 'eslesmeyen'}, headers=FORM_HEADERS)
     assert empty.status_code == 200
     assert 'Toplam <b>57</b> · Eşleşen <b>0</b> · Gösterilen <b>0</b>' in empty.text
     assert 'Seçilen şirket/konu filtresiyle eşleşen sentetik kayıt bulunamadı.' in empty.text
@@ -430,6 +486,14 @@ def test_theme_cookie_and_two_independent_clients(demo_app):
     assert r_ext.status_code == 303
     assert r_ext.headers['location'] == '/'
 
+    topic = 'yalnızca-birinci-istemci'
+    research = c1.post('/arastirma', data={'konu': topic}, headers=FORM_HEADERS)
+    assert topic in research.text
+    _assert_security_headers(research, expect_no_store=True)
+    assert 'set-cookie' not in research.headers
+    assert topic not in c1.get('/arastirma').text
+    assert topic not in c2.get('/arastirma').text
+
 
 @pytest.mark.parametrize('host', ['127.0.0.1', 'localhost'])
 def test_loopback_http_accepts_same_origin_demo_forms(demo_app, host):
@@ -463,12 +527,55 @@ def test_loopback_http_accepts_same_origin_demo_forms(demo_app, host):
     ],
 )
 def test_demo_forms_reject_opaque_cross_origin_and_non_local_http(base_url, peer, origin):
-    demo = create_app(allowed_hosts=frozenset({'127.0.0.1', 'localhost', 'demo.example'}))
+    demo = create_app(allowed_hosts=frozenset({'127.0.0.1', 'localhost', 'demo.example'}), public_mode=False)
     with TestClient(demo, base_url=base_url, client=(peer, 50000)) as client:
         for path, form in (('/tema', {'theme': 'dark'}), ('/kart', {'text': 'örnek'})):
             response = client.post(path, data=form, headers={'Origin': origin})
             assert response.status_code == 403
             assert 'Origin gerekir' in response.text
+            _assert_security_headers(response, expect_no_store=True)
+
+
+@pytest.mark.parametrize('hosts, origins', [
+    (frozenset(), frozenset()),
+    (frozenset({'demo.example'}), frozenset()),
+    (frozenset({'*.example'}), frozenset({'https://*.example'})),
+    (frozenset({'demo.example'}), frozenset({'http://demo.example'})),
+    (frozenset({'demo.example'}), frozenset({'https://other.example'})),
+])
+def test_public_demo_requires_valid_explicit_configuration(hosts, origins):
+    with pytest.raises(ValueError):
+        create_app(public_mode=True, allowed_hosts=hosts, allowed_origins=origins)
+
+
+def test_public_exact_host_origin_and_no_loopback_http(monkeypatch):
+    monkeypatch.setenv('KAP_DEMO_PUBLIC', '1')
+    monkeypatch.setenv('KAP_DEMO_ALLOWED_HOSTS', 'demo.example, other.example, localhost:8765')
+    monkeypatch.setenv('KAP_DEMO_ALLOWED_ORIGINS', 'https://demo.example, https://other.example, https://localhost:8765')
+    demo = create_app()
+    # The public proxy terminates HTTPS. The app only receives the original Host and Origin.
+    with TestClient(demo, base_url='http://demo.example', client=('127.0.0.1', 50000)) as client:
+        assert client.post('/arastirma', data={'konu': 'tıbbi'}, headers={'Origin': 'https://demo.example'}).status_code == 200
+        for headers in (
+            [('Host', 'demo.example'), ('Host', 'demo.example')],
+            [('Host', 'demo.example'), ('Host', 'other.example')],
+            [('Host', 'demo.example, other.example')],
+            [('Host', 'demo.example:444')],
+            [('Host', 'unknown.example'), ('X-Forwarded-Host', 'demo.example')],
+        ):
+            response = client.get('/genel', headers=headers)
+            assert response.status_code == 403
+            _assert_security_headers(response, expect_no_store=True)
+
+        for headers in (
+            [('Origin', 'https://other.example')],
+            [('Origin', 'https://demo.example'), ('Origin', 'https://demo.example')],
+            [('Origin', 'https://demo.example, https://other.example')],
+            [('Host', 'localhost:8765'), ('Origin', 'http://localhost:8765')],
+        ):
+            # Wrong origin must win over unsupported media type and malformed body.
+            response = client.post('/arastirma', content=b'konu=%FF', headers=headers)
+            assert response.status_code == 403
             _assert_security_headers(response, expect_no_store=True)
 
 
@@ -515,17 +622,14 @@ def test_host_origin_and_input_limits(client):
     assert r_enc.status_code == 415
     _assert_security_headers(r_enc, expect_no_store=True)
 
-    # Malformed percent-encoding and invalid UTF-8 in query and POST body -> 400
-    assert client.get('/arastirma?konu=%ZZ').status_code == 400
-    assert client.get('/arastirma?konu=%2').status_code == 400
-    assert client.get('/arastirma?konu=%ff').status_code == 400
+    # Malformed percent-encoding and invalid UTF-8 in POST body -> 400
     assert client.post('/kart', content=b'text=%ZZ', headers=FORM_HEADERS).status_code == 400
     assert client.post('/kart', content=b'text=%2', headers=FORM_HEADERS).status_code == 400
     assert client.post('/kart', content=b'text=%ff', headers=FORM_HEADERS).status_code == 400
     assert client.post('/kart', content=b'text=\xff', headers=FORM_HEADERS).status_code == 400
 
     # Raw query > 2 KiB -> 414
-    r_q = client.get('/arastirma?konu=' + ('a' * 2100))
+    r_q = client.get('/arastirma?sirket=' + ('a' * 2100))
     assert r_q.status_code == 414
     _assert_security_headers(r_q, expect_no_store=True)
 
@@ -545,13 +649,86 @@ def test_host_origin_and_input_limits(client):
     # Duplicate / unknown form fields -> 400
     assert client.post('/kart', content=b'text=a&text=b', headers=FORM_HEADERS).status_code == 400
     assert client.post('/kart', content=b'foo=bar', headers=FORM_HEADERS).status_code == 400
+    duplicate_length = [*FORM_HEADERS.items(), ('Content-Length', '6'), ('Content-Length', '6')]
+    assert client.post('/kart', content=b'text=a', headers=duplicate_length).status_code == 400
 
     # Kart text > 1200 decoded chars -> 400
     assert client.post('/kart', data={'text': 'x' * 1201}, headers=FORM_HEADERS).status_code == 400
 
 
-@pytest.mark.parametrize(('last_chunk', 'status'), [(b'a', 303), (b'ab', 413)])
-def test_streamed_body_limit_is_checked_before_buffering(demo_app, monkeypatch, last_chunk, status):
+@pytest.mark.parametrize('content_types', [
+    ('application/x-www-form-urlencoded', 'application/json'),
+    ('application/json', 'application/x-www-form-urlencoded'),
+    ('application/x-www-form-urlencoded', 'application/x-www-form-urlencoded'),
+])
+def test_duplicate_content_type_rejected(client, content_types):
+    headers = [('Origin', HTTPS_ORIGIN), *(('Content-Type', value) for value in content_types)]
+    response = client.post('/kart', content=b'text=abc', headers=headers)
+    assert response.status_code == 400
+    assert '<p>Yinelenen Content-Type başlığı.</p>' in response.text
+    _assert_security_headers(response, expect_no_store=True)
+
+
+@pytest.mark.parametrize(('value', 'reason'), [
+    ('%ZZ', 'Bozuk yüzde kodlaması.'),
+    ('%2', 'Bozuk yüzde kodlaması.'),
+    ('%ff', 'Geçersiz UTF-8 sorgu dizisi.'),
+])
+def test_get_rejects_invalid_encoding_on_allowed_parameter(client, value, reason):
+    assert client.get('/arastirma?sirket=SVN1').status_code == 200
+    response = client.get(f'/arastirma?sirket={value}')
+    assert response.status_code == 400
+    assert f'<p>{reason}</p>' in response.text
+    _assert_security_headers(response, expect_no_store=True)
+
+
+def test_research_rejects_url_text_and_malformed_or_duplicate_body_keys(client):
+    url_text = client.get('/arastirma?konu=search-term')
+    assert url_text.status_code == 400
+    assert '<p>Bilinmeyen sorgu parametresi.</p>' in url_text.text
+    assert client.get('/arastirma?senaryo=SVN1&senaryo=SGL1').status_code == 400
+    assert client.post('/arastirma?senaryo=SGL1', data={'konu': 'text'}, headers=FORM_HEADERS).status_code == 400
+    for body in (b'konu=%ZZ', b'konu=%ff', b'konu=%00', b'konu=first&kon%75=second', b'unknown=word'):
+        response = client.post('/arastirma', content=body, headers=FORM_HEADERS)
+        assert response.status_code == 400
+        _assert_security_headers(response, expect_no_store=True)
+    response = client.post('/arastirma', data={'konu': 'x' * 81}, headers=FORM_HEADERS)
+    assert response.status_code == 400
+
+
+def test_research_and_modified_card_escape_untrusted_text(client):
+    payload = '"><svg onload=alert(1)></svg></textarea><script>alert(2)</script>'
+    research = client.post('/arastirma', data={'konu': payload}, headers=FORM_HEADERS)
+    scenario = load_fixture().scenario_by_code['SVN1']
+    card = client.post('/kart', data={'text': scenario['text'] + ' ' + payload}, headers=FORM_HEADERS)
+    for response in (research, card):
+        assert response.status_code == 200
+        _assert_security_headers(response, expect_no_store=True)
+        assert '&lt;svg onload=alert(1)&gt;' in response.text
+        assert '<svg onload=' not in response.text
+        assert '<script>' not in response.text
+    assert 'Kayıtlı örnek bulunamadı' in card.text
+    assert 'class="kart-amt-src"' not in card.text
+
+
+def test_shared_overview_svg_escapes_attribute_and_keeps_chart_presentation():
+    item = load_fixture().disclosure_by_id['9900055']
+    data = build_overview_svg_data(item['price_chart'])
+    symbol = '"><image onload="alert(1)"/>'
+    svg = ElementTree.fromstring(overview_svg(symbol, data))
+    assert svg.attrib['aria-label'].startswith(symbol)
+    assert svg.find('image') is None
+    assert len(svg.findall('polyline')) >= 2
+    assert svg.find('polyline').attrib['stroke'].startswith('var(')
+    assert all('style' not in node.attrib for node in svg.iter())
+
+
+@pytest.mark.parametrize(('path', 'prefix', 'at_limit'), [
+    ('/tema', b'theme=light&next=', 303),
+    ('/arastirma', b'konu=', 400),  # The body fits the byte limit, but the decoded topic is too long.
+])
+@pytest.mark.parametrize('last_chunk', [b'a', b'ab'])
+def test_streamed_body_limit_is_checked_before_buffering(demo_app, monkeypatch, path, prefix, at_limit, last_chunk):
     import httpx
 
     appended = []
@@ -563,7 +740,6 @@ def test_streamed_body_limit_is_checked_before_buffering(demo_app, monkeypatch, 
             super().extend(chunk)
 
     monkeypatch.setattr(demo_app_module, 'bytearray', TrackingBuffer, raising=False)
-    prefix = b'theme=light&next='
     first_chunk = prefix + b'a' * (16 * 1024 - 1 - len(prefix))
 
     async def body():
@@ -573,13 +749,14 @@ def test_streamed_body_limit_is_checked_before_buffering(demo_app, monkeypatch, 
     async def request():
         transport = httpx.ASGITransport(app=demo_app)
         async with httpx.AsyncClient(transport=transport, base_url='https://testserver') as ac:
-            return await ac.post('/tema', content=body(), headers=FORM_HEADERS)
+            return await ac.post(path, content=body(), headers=FORM_HEADERS)
 
     response = asyncio.run(request())
 
     assert 'content-length' not in response.request.headers
-    assert response.status_code == status
-    assert appended == ([len(first_chunk), len(last_chunk)] if status == 303 else [len(first_chunk)])
+    assert response.status_code == (at_limit if len(last_chunk) == 1 else 413)
+    assert appended == ([len(first_chunk), len(last_chunk)] if len(last_chunk) == 1 else [len(first_chunk)])
+    _assert_security_headers(response, expect_no_store=True)
 
 
 def test_concurrency_caps_return_503_and_release_slots():
@@ -616,14 +793,80 @@ def test_concurrency_caps_return_503_and_release_slots():
     asyncio.run(run_check())
 
 
-def test_no_local_app_or_system_imports_and_no_user_input_logged(client, caplog):
-    assert 'kap_triage.web.app' not in sys.modules or True  # checked strictly in clean wheel test
+@pytest.mark.parametrize('cancel_first', [False, True], ids=['completion', 'cancellation'])
+def test_post_concurrency_cap_and_slot_release(cancel_first):
+    import httpx
+
+    app_cap = create_app(max_concurrent_content=2, max_concurrent_post=1)
+
+    async def run_check():
+        transport = httpx.ASGITransport(app=app_cap)
+        async with httpx.AsyncClient(transport=transport, base_url='https://testserver') as client:
+            for cancel in (cancel_first, False):
+                reading_body = asyncio.Event()
+                finish_body = asyncio.Event()
+
+                async def body():
+                    yield b'konu='
+                    reading_body.set()
+                    await finish_body.wait()
+                    yield b'test'
+
+                pending = asyncio.create_task(client.post('/arastirma', content=body(), headers=FORM_HEADERS))
+                try:
+                    # Entry into the real body reader proves the middleware has reserved both slots.
+                    await reading_body.wait()
+                    saturated = await client.post('/kart', data={'text': 'test'}, headers=FORM_HEADERS)
+                    assert saturated.status_code == 503
+                    assert '<p>POST kapasitesi dolu; lütfen tekrar deneyin.</p>' in saturated.text
+                    _assert_security_headers(saturated, expect_no_store=True)
+                    assert (await client.get('/genel')).status_code == 200
+
+                    if cancel:
+                        pending.cancel()
+                        with pytest.raises(asyncio.CancelledError):
+                            await pending
+                    else:
+                        finish_body.set()
+                        assert (await pending).status_code == 200
+                finally:
+                    if not pending.done():
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
+
+    async def bounded_check():
+        # The second cycle needs a fresh POST slot and enough content capacity for a GET.
+        async with asyncio.timeout(5):
+            await run_check()
+
+    asyncio.run(bounded_check())
+
+
+def test_demo_imports_only_its_allowed_project_modules():
+    subprocess.run(
+        [sys.executable, '-B', '-c', """
+import sys
+from kap_triage.demo.app import app
+
+allowed = {
+    'kap_triage', 'kap_triage.demo', 'kap_triage.demo.app', 'kap_triage.demo.fixture',
+    'kap_triage.demo.render', 'kap_triage.web', 'kap_triage.web.demo_render',
+    'kap_triage.web.reliability', 'kap_triage.web.reliability_data',
+}
+assert {name for name in sys.modules if name.startswith('kap_triage')} == allowed
+"""],
+        check=True,
+    )
+
+
+def test_no_user_input_logged(client, caplog):
     secret_marker = 'SENSITIVE_USER_INPUT_XYZ_987'
     with caplog.at_level(logging.DEBUG):
         r = client.post('/kart', data={'text': secret_marker}, headers=FORM_HEADERS)
         assert r.status_code == 200
-        r2 = client.get(f'/arastirma?konu={secret_marker}')
+        r2 = client.post('/arastirma', data={'konu': secret_marker}, headers=FORM_HEADERS)
         assert r2.status_code == 200
+        assert not r2.request.url.query
     server_logs = '\n'.join(
         rec.getMessage()
         for rec in caplog.records

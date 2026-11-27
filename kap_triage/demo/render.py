@@ -254,6 +254,11 @@ background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .overview-record .overview-status{text-align:right}
 .overview-chart{--price-label-size:23px;padding-inline:7px}}"""
     + reliability.CSS
+    + """
+.no-margin{margin:0}.no-top-margin{margin-top:0}
+.disclosure-subject{margin:8px 0 4px}.scenario-topic{margin-top:10px}
+.card-source{margin-top:12px}#kart-text{margin-top:4px}
+"""
 )
 
 
@@ -559,7 +564,7 @@ def render_overview(
         f'<label>Şirket<select name="sirket">{sym_opts}</select></label>'
         f'<label>Önem<select name="onem">{onem_opts}</select></label>'
         f'<label>Kontrol<select name="kontrol">{kontrol_opts}</select></label>'
-        '<div class="actions" style="margin:0"><button class="primary" type="submit">Filtrele</button>'
+        '<div class="actions no-margin"><button class="primary" type="submit">Filtrele</button>'
         '<a class="btn-sec" href="/genel">Temizle</a></div></form>'
         f'<p class="muted overview-counts">Toplam <b>{total}</b> · Filtreye uyan <b>{len(filtered)}</b> · '
         f'Gösterilen <b>{len(shown)}</b></p>{list_block}</section>'
@@ -665,7 +670,7 @@ def render_day_detail(fixture: DemoFixture, day: str) -> str:
             f'<div><span class="badge high">{_e(LEVEL_LABELS[item["importance"]["level"]])} '
             f'(skor {item["importance"]["score"]})</span> {badge}</div></div>'
             f'{amount_and_evidence}'
-            f'<p class="muted" style="margin:8px 0 4px"><b>Konu:</b> {_e(item.get("subject") or "Yeni iş ilişkisi")} · '
+            f'<p class="muted disclosure-subject"><b>Konu:</b> {_e(item.get("subject") or "Yeni iş ilişkisi")} · '
             f'<b>Tür:</b> {_e(EVENT_LABELS.get((item.get("event_type") or "").lower(), "Sözleşme"))} · '
             f'<b>Süre:</b> {_e(item.get("duration") or "Belirtilmemiş")}</p>'
             f'<div class="actions">'
@@ -693,16 +698,28 @@ def render_research(
     base_search = {}
     if symbol:
         base_search['sirket'] = symbol
-    if topic:
-        base_search['konu'] = topic
 
-    preset_links = ''.join(
-        f'<a class="qbtn{" active" if active and active["code"] == sc["code"] else ""}"'
-        f'{" aria-current=\"true\"" if active and active["code"] == sc["code"] else ""} '
-        f'href="/arastirma?{_e(urlencode({"senaryo": sc["code"], **base_search}))}">'
-        f'{_e(sc["code"])} · {_e(sc["preset_label"])}</a>'
-        for sc in fixture.scenarios
+    # Preserve a submitted topic while switching presets without putting the text in a URL.
+    context_form = (
+        '<form id="research-context" method="post" action="/arastirma" hidden>'
+        f'<input type="hidden" name="konu" value="{_e(topic)}">'
+        f'<input type="hidden" name="sirket" value="{_e(symbol or "")}"></form>'
+        if topic else ''
     )
+    preset_links = []
+    for sc in fixture.scenarios:
+        code = sc['code']
+        selected = active is not None and active['code'] == code
+        attributes = 'class="qbtn active" aria-current="true"' if selected else 'class="qbtn"'
+        label = f'{_e(code)} · {_e(sc["preset_label"])}'
+        if topic:
+            preset_links.append(
+                f'<button {attributes} type="submit" form="research-context" name="senaryo" value="{_e(code)}">'
+                f'{label}</button>'
+            )
+        else:
+            href = _e(urlencode({'senaryo': code, **base_search}))
+            preset_links.append(f'<a {attributes} href="/arastirma?{href}">{label}</a>')
 
     if active:
         disclosure_day = fixture.disclosure_by_id[active['news_id']]['day']
@@ -742,10 +759,14 @@ def render_research(
             else ''
         )
         close_href = f'/arastirma?{urlencode(base_search)}' if base_search else '/arastirma'
+        close_control = (
+            '<button class="btn-sec" type="submit" form="research-context">Senaryoyu kapat</button>'
+            if topic else f'<a class="btn-sec" href="{_e(close_href)}">Senaryoyu kapat</a>'
+        )
         scenario_panel = (
             f'<article class="{card_cls}" aria-labelledby="research-scenario-title">'
             '<div class="row-between">'
-            f'<p class="eyebrow" style="margin:0">Hazır senaryo · {_e(_full_date(disclosure_day))}</p>'
+            f'<p class="eyebrow no-margin">Hazır senaryo · {_e(_full_date(disclosure_day))}</p>'
             f'<span class="badge{badge_cls}">{_e(active["status"])}</span></div>'
             f'<h3 id="research-scenario-title"><span class="ticker-pill">{_e(active["code"])}</span> '
             f'{_e(active["name"])}</h3>'
@@ -754,14 +775,14 @@ def render_research(
             f'{reason_line}'
             f'<p class="muted research-meta"><b>Konu:</b> {_e(active["topic"])} · '
             f'<b>Kaynak tutar:</b> {_e(active["source_amount"])} · <b>Süre:</b> {_e(active["duration"])}</p>'
-            f'<p class="muted" style="margin:0">{_e(active["note"])}</p>'
+            f'<p class="muted no-margin">{_e(active["note"])}</p>'
             f'{render_journey(active["journey"], caption="Hazır sentetik senaryo yolculuğudur; canlı arama veya model çağrısı yapılmadı.")}'
             '<div class="row-between">'
-            '<div class="actions" style="margin:0">'
+            '<div class="actions no-margin">'
             f'<a class="btn-sec overview-source" href="{_e(active["source_ref"])}">Kaynak bildirime git →</a>'
             f'<a class="btn-sec" href="/kart?senaryo={_e(active["code"])}">Bildirim kartında aç →</a>'
             '</div>'
-            f'<a class="btn-sec" href="{_e(close_href)}">Senaryoyu kapat</a>'
+            f'{close_control}'
             '</div></article>'
         )
     else:
@@ -818,18 +839,18 @@ def render_research(
         '<div class="row-between"><h2 id="research-scenarios-title">Hazır Senaryolar (8)</h2>'
         '<span class="badge">Hazır senaryo · canlı RAG/LLM değil</span></div>'
         f'<nav class="panel-box research-presets" aria-label="Hazır senaryolar">'
-        f'<div class="quick-links">{preset_links}</div></nav>'
+        f'<div class="quick-links">{"".join(preset_links)}</div></nav>{context_form}'
         f'{scenario_panel}</section>'
         '<section class="overview-list" aria-labelledby="research-search-title">'
         '<div class="row-between"><h2 id="research-search-title">Sözlüksel Arama</h2>'
         '<div class="row-between">'
         '<span class="badge">Sözlüksel arama · canlı RAG değil</span>'
         f'<a class="btn-sec" href="/days">Tüm arşiv ({total}) →</a></div></div>'
-        f'<form class="filter-form research-filter panel-box" method="get" action="/arastirma">{hidden_sc}'
+        f'<form class="filter-form research-filter panel-box" method="post" action="/arastirma">{hidden_sc}'
         f'<label>Şirket<select name="sirket">{sym_opts}</select></label>'
         f'<label>Konu<input type="text" name="konu" maxlength="80" value="{_e(topic)}" '
         'placeholder="ör. enerji, yazılım, revizyon"></label>'
-        '<div class="actions" style="margin:0"><button class="primary" type="submit">Ara</button>'
+        '<div class="actions no-margin"><button class="primary" type="submit">Ara</button>'
         '<a class="btn-sec" href="/arastirma">Temizle</a></div></form>'
         f'<p class="muted overview-counts">Toplam <b>{total}</b> · Eşleşen <b>{len(matches)}</b> · '
         f'Gösterilen <b>{len(shown)}</b></p>{search_results}</section>'
@@ -881,7 +902,7 @@ def _render_scenario_card(sc: dict, *, disclosure_day: str) -> str:
             '</div>'
         )
         meta_line = (
-            f'<p class="muted research-meta" style="margin-top:10px"><b>Konu:</b> {_e(sc["topic"])} · '
+            f'<p class="muted research-meta scenario-topic"><b>Konu:</b> {_e(sc["topic"])} · '
             f'<b>Süre:</b> {_e(sc["duration"])} · <b>Durum:</b> {_e(sc["status"])}</p>'
         )
     else:
@@ -924,22 +945,22 @@ def _render_scenario_card(sc: dict, *, disclosure_day: str) -> str:
             f'<div class="src-doc">{_highlight_source(sc["text"], sc.get("highlight"), None)}</div>'
         )
         meta_line = (
-            f'<p class="muted research-meta" style="margin-top:10px"><b>Konu:</b> {_e(sc["topic"])} · '
+            f'<p class="muted research-meta scenario-topic"><b>Konu:</b> {_e(sc["topic"])} · '
             f'<b>Kaynak tutar:</b> {_e(sc["source_amount"])} · <b>Süre:</b> {_e(sc["duration"])}</p>'
         )
 
     return (
         f'<article class="{card_cls}" id="kart-sonuc" aria-labelledby="kart-scenario-title">'
         '<div class="row-between">'
-        f'<p class="eyebrow" style="margin:0">Hazır senaryo · {_e(_full_date(disclosure_day))}</p>'
+        f'<p class="eyebrow no-margin">Hazır senaryo · {_e(_full_date(disclosure_day))}</p>'
         f'{badge_html}</div>'
         f'<h3 id="kart-scenario-title"><span class="ticker-pill">{_e(sc["code"])}</span> {_e(sc["name"])}</h3>'
         f'{main_evidence_html}'
         f'{meta_line}'
-        f'<p class="muted" style="margin:0">{_e(sc["note"])}</p>'
+        f'<p class="muted no-margin">{_e(sc["note"])}</p>'
         f'<details class="kart-checks"><summary>Doğrulama profili</summary><dl class="meta">{checks_dl}</dl></details>'
         f'{journey_html}'
-        '<div class="actions" style="margin:0">'
+        '<div class="actions no-margin">'
         f'<a class="btn-sec overview-source" href="{_e(sc["source_ref"])}">Kaynak bildirime git →</a>'
         f'<a class="btn-sec" href="/arastirma?senaryo={_e(sc["code"])}">Araştırmada aç →</a>'
         '</div></article>'
@@ -964,7 +985,7 @@ def render_kart(
     if error_msg:
         result_block = (
             f'<article class="panel-box flag-box research-card" id="kart-sonuc">'
-            f'<p style="margin:0"><b>Hata:</b> {_e(error_msg)}</p>'
+            f'<p class="no-margin"><b>Hata:</b> {_e(error_msg)}</p>'
             f'{render_journey(DEFAULT_JOURNEY, caption="Geçerli bir kayıtlı örnek gönderildiğinde ilgili 5 adımlı yolculuk gösterilir.")}'
             '</article>'
         )
@@ -974,7 +995,7 @@ def render_kart(
     elif not_found:
         result_block = (
             '<article class="panel-box warn-box research-card" id="kart-sonuc">'
-            '<h3 style="margin-top:0">Kayıtlı örnek bulunamadı</h3>'
+            '<h3 class="no-top-margin">Kayıtlı örnek bulunamadı</h3>'
             '<p class="muted">Bu kamu demosu yalnızca boşluk normalizasyonundan sonra 8 kayıtlı sentetik metinden '
             'biriyle tam eşleşen girdiler için önceden kaydedilmiş kartı döndürür; serbest metin için sahte analiz üretmez.</p>'
             f'{render_journey(DEFAULT_JOURNEY, caption="Eşleşme bulunmadığı için genel mimari akış gösteriliyor.")}'
@@ -984,7 +1005,7 @@ def render_kart(
         result_block = (
             '<div class="empty-box" id="kart-sonuc">Yukarıdan 8 hazır sentetik örnekten birini seçin veya tam metnini '
             '2. adımdaki alana yapıştırıp gönderin.</div>'
-            f'<div class="panel-box" style="margin-top:12px">'
+            f'<div class="panel-box card-source">'
             f'{render_journey(DEFAULT_JOURNEY, caption="Genel 5 adımlı mimari akış özetidir.")}</div>'
         )
 
@@ -1004,9 +1025,9 @@ def render_kart(
         '<span class="muted">En fazla 1.200 karakter · boşluk normalizasyonu ile tam eşleşme</span></div>'
         '<form class="panel-box stack-form kart-input" method="post" action="/kart">'
         '<label for="kart-text">Sentetik bildirim metni</label>'
-        f'<textarea id="kart-text" name="text" rows="4" maxlength="1200" style="margin-top:4px" required>{_e(text)}</textarea>'
+        f'<textarea id="kart-text" name="text" rows="4" maxlength="1200" required>{_e(text)}</textarea>'
         '<div class="row-between">'
-        f'<div class="actions" style="margin:0"><button class="primary" type="submit">Kayıtlı örneği kontrol et</button>'
+        f'<div class="actions no-margin"><button class="primary" type="submit">Kayıtlı örneği kontrol et</button>'
         f'{clear_btn}</div>'
         '<a class="btn-sec" href="/arastirma">Araştırmaya git →</a></div></form></section>'
         '<section class="research-section" aria-labelledby="kart-result-title">'

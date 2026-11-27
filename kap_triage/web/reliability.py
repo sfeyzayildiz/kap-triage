@@ -85,8 +85,8 @@ def x_of(v, vmax, left=LABEL, right_pad=90, width=W):
 def _zero_marker(x, cy, colour):
     return (
         f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{cy - 6:.1f}" y2="{cy + 6:.1f}" '
-        f'style="stroke:{colour};stroke-width:2"/>'
-        f'<circle cx="{x:.1f}" cy="{cy:.1f}" r="3.5" style="fill:var(--surface);stroke:{colour};stroke-width:2"/>'
+        f'stroke="{colour}" stroke-width="2"/>'
+        f'<circle cx="{x:.1f}" cy="{cy:.1f}" r="3.5" fill="var(--surface)" stroke="{colour}" stroke-width="2"/>'
     )
 
 
@@ -98,36 +98,37 @@ def bars(rows, vmax, unit):
     for t in range(0, int(vmax) + 1, step):
         x = x_of(t, vmax)
         out.append(
-            f'<line x1="{x:.1f}" x2="{x:.1f}" y1="4" y2="{h - 34}" style="stroke:var(--line);stroke-width:1"/>'
-            f'<text x="{x:.1f}" y="{h - 20}" text-anchor="middle" style="fill:var(--muted);font-size:11px">{t}</text>'
+            f'<line x1="{x:.1f}" x2="{x:.1f}" y1="4" y2="{h - 34}" stroke="var(--line)" stroke-width="1"/>'
+            f'<text x="{x:.1f}" y="{h - 20}" text-anchor="middle" fill="var(--muted)" font-size="11px">{t}</text>'
         )
     out.append(
-        f'<text x="{x_of(vmax / 2, vmax):.1f}" y="{h - 3}" text-anchor="middle" style="fill:var(--muted);font-size:11px">'
+        f'<text x="{x_of(vmax / 2, vmax):.1f}" y="{h - 3}" text-anchor="middle" fill="var(--muted)" font-size="11px">'
         f'{e(unit)}</text>'
     )
     for i, (label, v, ub, live, vt, tip) in enumerate(rows):
         y = 8 + i * ROW
         colour = 'var(--accent)' if live else 'var(--muted)'
         end = x_of(v, vmax)
+        weight = ' font-weight="600"' if live else ''
         out.append(
             f'<g><title>{e(tip)}</title>'
-            f'<text x="{LABEL - 8}" y="{y + BAR - 2}" text-anchor="end" style="fill:var(--ink);font-size:12px'
-            f'{";font-weight:600" if live else ""}">{e(label)}</text>'
+            f'<text x="{LABEL - 8}" y="{y + BAR - 2}" text-anchor="end" fill="var(--ink)" font-size="12px"'
+            f'{weight}>{e(label)}</text>'
         )
         if v == 0:
             out.append(_zero_marker(LABEL, y + BAR / 2, colour))
         else:
             w = end - LABEL
-            out.append(f'<rect x="{LABEL}" y="{y}" width="{w:.1f}" height="{BAR}" rx="3" style="fill:{colour}"/>')
+            out.append(f'<rect x="{LABEL}" y="{y}" width="{w:.1f}" height="{BAR}" rx="3" fill="{colour}"/>')
         if ub is not None:
             xu = x_of(ub, vmax)
             out.append(
-                f'<line x1="{end:.1f}" x2="{xu:.1f}" y1="{y + BAR / 2}" y2="{y + BAR / 2}" style="stroke:var(--ink);stroke-width:1.5"/>'
-                f'<line x1="{xu:.1f}" x2="{xu:.1f}" y1="{y + 2}" y2="{y + BAR - 2}" style="stroke:var(--ink);stroke-width:1.5"/>'
+                f'<line x1="{end:.1f}" x2="{xu:.1f}" y1="{y + BAR / 2}" y2="{y + BAR / 2}" stroke="var(--ink)" stroke-width="1.5"/>'
+                f'<line x1="{xu:.1f}" x2="{xu:.1f}" y1="{y + 2}" y2="{y + BAR - 2}" stroke="var(--ink)" stroke-width="1.5"/>'
             )
             end = xu
         out.append(
-            f'<text x="{end + 8:.1f}" y="{y + BAR - 2}" style="fill:var(--ink);font-size:12px">{e(vt)}</text></g>'
+            f'<text x="{end + 8:.1f}" y="{y + BAR - 2}" fill="var(--ink)" font-size="12px">{e(vt)}</text></g>'
         )
     out.append('</svg>')
     return ''.join(out)
@@ -140,14 +141,14 @@ def paired(rows):
     for t in range(0, 101, 20):
         x = x_of(t, 100)
         out.append(
-            f'<line x1="{x:.1f}" x2="{x:.1f}" y1="4" y2="{h - 24}" style="stroke:var(--line);stroke-width:1"/>'
-            f'<text x="{x:.1f}" y="{h - 8}" text-anchor="middle" style="fill:var(--muted);font-size:11px">%{t}</text>'
+            f'<line x1="{x:.1f}" x2="{x:.1f}" y1="4" y2="{h - 24}" stroke="var(--line)" stroke-width="1"/>'
+            f'<text x="{x:.1f}" y="{h - 8}" text-anchor="middle" fill="var(--muted)" font-size="11px">%{t}</text>'
         )
     for i, (label, b, a, n, dec) in enumerate(rows):
         y = 8 + i * 2 * ROW
         out.append(
-            f'<text x="{LABEL - 8}" y="{y + BAR + 2}" text-anchor="end" style="fill:var(--ink);font-size:12px;font-weight:600">{e(label)}</text>'
-            f'<text x="{LABEL - 8}" y="{y + BAR + 17}" text-anchor="end" style="fill:var(--muted);font-size:11px">{e(dec)} · n={n}</text>'
+            f'<text x="{LABEL - 8}" y="{y + BAR + 2}" text-anchor="end" fill="var(--ink)" font-size="12px" font-weight="600">{e(label)}</text>'
+            f'<text x="{LABEL - 8}" y="{y + BAR + 17}" text-anchor="end" fill="var(--muted)" font-size="11px">{e(dec)} · n={n}</text>'
         )
         for j, (v, colour, word) in enumerate(((b, 'var(--muted)', 'savunmasız'), (a, 'var(--accent)', 'savunmalı'))):
             yy = y + j * (BAR + 4)
@@ -159,9 +160,9 @@ def paired(rows):
                 tx = LABEL + 10
             else:
                 w = end - LABEL
-                out.append(f'<rect x="{LABEL}" y="{yy}" width="{w:.1f}" height="{BAR}" rx="3" style="fill:{colour}"/>')
+                out.append(f'<rect x="{LABEL}" y="{yy}" width="{w:.1f}" height="{BAR}" rx="3" fill="{colour}"/>')
                 tx = end + 6
-            out.append(f'<text x="{tx:.1f}" y="{yy + BAR - 2}" style="fill:var(--ink);font-size:12px">{v}/{n} {word}</text></g>')
+            out.append(f'<text x="{tx:.1f}" y="{yy + BAR - 2}" fill="var(--ink)" font-size="12px">{v}/{n} {word}</text></g>')
     out.append('</svg>')
     return ''.join(out)
 
@@ -248,7 +249,7 @@ def render_llm_vs_regex(data=None):
         else:
             svg.append(
                 f'<rect x="{left}" y="{yy}" width="{end - left:.1f}" height="{bar_h}" rx="3" '
-                f'style="fill:{colour};opacity:{"1" if hi else ".68"}"/>'
+                f'fill="{colour}" opacity="{"1" if hi else ".68"}"/>'
             )
             tx = end + 7
         svg.append(f'<text x="{tx:.1f}" y="{yy + bar_h - 2}" class="rr-val{" rr-strong" if hi else ""}">{k}/{n}</text></g>')
@@ -309,9 +310,9 @@ def render_silent_error_sets(data=None):
             x0 = x_of(rate, vmax, left, right_pad, width)
             x1 = x_of(ub_pct, vmax, left, right_pad, width)
             svg.append(
-                f'<line x1="{x0:.1f}" x2="{x1:.1f}" y1="{yy + 3}" y2="{yy + 3}" style="stroke:{colour};stroke-width:2.5"/>'
-                f'<line x1="{x1:.1f}" x2="{x1:.1f}" y1="{yy - 4}" y2="{yy + 10}" style="stroke:{colour};stroke-width:2"/>'
-                f'<circle cx="{x0:.1f}" cy="{yy + 3}" r="5" style="fill:{colour}"/>'
+                f'<line x1="{x0:.1f}" x2="{x1:.1f}" y1="{yy + 3}" y2="{yy + 3}" stroke="{colour}" stroke-width="2.5"/>'
+                f'<line x1="{x1:.1f}" x2="{x1:.1f}" y1="{yy - 4}" y2="{yy + 10}" stroke="{colour}" stroke-width="2"/>'
+                f'<circle cx="{x0:.1f}" cy="{yy + 3}" r="5" fill="{colour}"/>'
                 f'<text x="{x1 + 8:.1f}" y="{yy + 7}" class="rr-val{" rr-strong" if hi else ""}">'
                 f'{k}/{n} · üst {pct(ub)}</text>'
             )
@@ -461,7 +462,7 @@ def _risk_coverage_svg(points, title, x_min, x_max, y_max):
             dy = -12
         svg.append(
             f'<g><title>{e(tip)}</title>'
-            f'<circle cx="{xx:.1f}" cy="{yy:.1f}" r="{"6.5" if hi else "5.5"}" style="fill:{colour};stroke:var(--surface);stroke-width:2"/>'
+            f'<circle cx="{xx:.1f}" cy="{yy:.1f}" r="{"6.5" if hi else "5.5"}" fill="{colour}" stroke="var(--surface)" stroke-width="2"/>'
             f'<text x="{xx + dx:.1f}" y="{yy + dy:.1f}" text-anchor="{anchor}" class="rr-val{" rr-strong" if hi else ""}">'
             f'{e(short)} ({group[0]["automatic"]}/{group[0]["n"]}, {group[0]["silent_errors"]}/{group[0]["automatic"]})</text></g>'
         )
@@ -546,8 +547,8 @@ def render_financial_ranking(data=None):
             f'<g><title>{e(item["label"])}: AUC {val_txt}</title>'
             f'<text x="{ll - 10}" y="{yy + 4}" text-anchor="end" class="rr-lbl{" rr-strong" if hi else ""}">'
             f'{e(item["label"])}</text>'
-            f'<line x1="{ll}" x2="{xx:.1f}" y1="{yy}" y2="{yy}" style="stroke:{colour};stroke-width:2;opacity:.45"/>'
-            f'<circle cx="{xx:.1f}" cy="{yy}" r="6" style="fill:{colour}"/>'
+            f'<line x1="{ll}" x2="{xx:.1f}" y1="{yy}" y2="{yy}" stroke="{colour}" stroke-width="2" opacity=".45"/>'
+            f'<circle cx="{xx:.1f}" cy="{yy}" r="6" fill="{colour}"/>'
             f'<text x="{xx + 9:.1f}" y="{yy + 4}" class="rr-val{" rr-strong" if hi else ""}">{val_txt}</text></g>'
         )
     svg_auc.append('</svg>')
@@ -573,7 +574,7 @@ def render_financial_ranking(data=None):
             f'<text x="{lr - 10}" y="{yy + 12}" text-anchor="end" class="rr-lbl{" rr-strong" if hi else ""}">'
             f'{e(item["label"].split("·")[0].strip())}</text>'
             f'<rect x="{lr}" y="{yy}" width="{xx - lr:.1f}" height="16" rx="3" '
-            f'style="fill:{colour};opacity:{"1" if hi else ".68"}"/>'
+            f'fill="{colour}" opacity="{"1" if hi else ".68"}"/>'
             f'<text x="{xx + 7:.1f}" y="{yy + 12}" class="rr-val{" rr-strong" if hi else ""}">{val_txt}</text></g>'
         )
     svg_top.append('</svg>')
@@ -645,7 +646,7 @@ def render_rag_retrieval(data=None):
             else:
                 svg.append(
                     f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w}" height="{bh:.1f}" rx="3" '
-                    f'style="fill:{colour};opacity:{"1" if j == 1 else ".62"}"/>'
+                    f'fill="{colour}" opacity="{"1" if j == 1 else ".62"}"/>'
                 )
             svg.append(
                 f'<text x="{bx + bar_w / 2:.1f}" y="{by - 6:.1f}" text-anchor="middle" '
@@ -988,12 +989,12 @@ def _set_d_panel_svg(group):
             if val == 0:
                 svg.append(_zero_marker(left, yy + 6, colour))
             else:
-                svg.append(f'<rect x="{left}" y="{yy}" width="{end - left:.1f}" height="12" rx="2" style="fill:{colour}"/>')
+                svg.append(f'<rect x="{left}" y="{yy}" width="{end - left:.1f}" height="12" rx="2" fill="{colour}"/>')
             if ub is not None:
                 xu = x_of(ub * 100, vmax, left, right, width)
                 svg.append(
-                    f'<line x1="{end:.1f}" x2="{xu:.1f}" y1="{yy + 6}" y2="{yy + 6}" style="stroke:{colour};stroke-width:1.5;stroke-dasharray:2 2"/>'
-                    f'<line x1="{xu:.1f}" x2="{xu:.1f}" y1="{yy + 1}" y2="{yy + 11}" style="stroke:{colour};stroke-width:1.5"/>'
+                    f'<line x1="{end:.1f}" x2="{xu:.1f}" y1="{yy + 6}" y2="{yy + 6}" stroke="{colour}" stroke-width="1.5" stroke-dasharray="2 2"/>'
+                    f'<line x1="{xu:.1f}" x2="{xu:.1f}" y1="{yy + 1}" y2="{yy + 11}" stroke="{colour}" stroke-width="1.5"/>'
                 )
                 tx = xu + 5
             else:
