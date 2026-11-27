@@ -9,6 +9,8 @@
 - **25 in 100** had silent errors with the regex baseline, which uses no LLM.
 - **9 to 0** silent successes in 18 prompt-injection tests after adding the defence.
 
+![Current local panel walkthrough on made-up sample data: financial overview, filters and price chart, dark theme, SGL1 morning-list alert, research assistant, text analysis card, evaluation dashboard, and system verification](docs/img/panel_demo.gif)
+
 A working prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul. It runs nightly on real data, on one laptop, with local models only. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
 
 **Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
