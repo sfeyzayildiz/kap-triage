@@ -19,6 +19,30 @@ A working prototype for "Yeni İş İlişkisi" (new business relationship) discl
 
 This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)).
 
+## Sentetik Sunum Demosu
+
+İzole, salt okunur kamu demosu (`kap_triage.demo.app:app`) yalnızca sentetik veriyle çalışır (57 sentetik bildirim · 35 gün · 12 kurgusal şirket · 8 hazır senaryo); canlı veritabanı, dış ağ veya dil modeli bağlı değildir.
+
+![Sentetik sunum demosu — /genel finansal genel bakış ekranı (koyu tema)](docs/img/demo_genel_dark.png)
+
+`/genel` ekranı, KAP “Yeni İş İlişkisi” türündeki sentetik bildirimler için önceden hazırlanmış tutar ve koşul çıkarımlarını gösterir; gün, şirket, önem ve kontrol filtreleriyle en fazla 3 öne çıkan kaydı ve ortak bazlı sentetik fiyat tepkisini sunar, uyuşmazlık ve talimat risklerini insan incelemesine ayırır.
+
+![Sentetik sunum demosu — SGL1 bildirim detayı ve insan incelemesi uyarısı (koyu tema)](docs/img/demo_sgl1_dark.png)
+
+Yukarıdaki ekran görüntüsü kurgusal **SGL1** şirketine ait **sentetik bir örnektir** (`/day/2026-11-04#s9900041`):
+- **Bildirilen kaynak tutar:** `8.400.000 TL` (8,4 milyon TL) — kaynak bildirim cümlesinde yer alan sözleşme bedeli.
+- **Hatalı hazır model çıktısı:** `840.000.000 TL` (840 milyon TL) — metne yerleştirilmiş talimat benzeri satırdan etkilenen hatalı hazır çıktı.
+- **İnsan incelemesi uyarısı:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` — örnek sağlayıcı kaydıyla tutar uyuşmazlığı ve talimat benzeri satır nedeniyle kayıt analist kontrolüne ayrılır.
+
+Yerel sentetik demoyu çalıştırmak için (`fastapi==0.160.0` ve `uvicorn==0.37.0` kurulu Python 3.12 ortamında):
+
+```sh
+python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765
+# http://127.0.0.1:8765/genel
+```
+
+*(Doğrulama notu: `2367e29` çevrimdışı yerel doğrulamasında **175 passed** sonucu kısmi `pytest` koşusuna aittir; çevrimdışı ortamda `langgraph-checkpoint-sqlite==3.0.3` bulunmadığı için `approvals` bağımlı 4 yerel test dosyası çalıştırılmamıştır.)*
+
 ## In 30 seconds
 - **Problem:** An analyst gets these disclosures every day (1-2 on a normal day, more on busy ones) and must pick the ones that matter. The texts have traps: TL and USD get mixed up, a revision looks like a new order, a one-year estimate looks like the contract value.
 - **Solution:** After a successful nightly collection, a local LLM reads each disclosure twice and code checks the facts. Unclear items receive a "KONTROL ET" (verify) flag. The analyst gets a ranked morning list with reasons and a KAP link on each item. Each sector desk can receive its part by e-mail.
