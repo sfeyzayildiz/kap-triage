@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 import logging
+import re
 import sys
 
 from fastapi.testclient import TestClient
@@ -96,35 +97,139 @@ def test_routes_and_headers(client):
     _assert_security_headers(missing_day, expect_no_store=True)
 
 
-def test_overview_filters_featured_limit_and_chart(client):
+def test_overview_all_days_counts_priority_and_fixed_chart(client):
     fx = load_fixture()
-    newest_day = fx.days[0]['day']
     r = client.get('/genel')
     assert r.status_code == 200
-    assert r.text.count('data-featured="1"') == 3
-    assert r.text.count('<svg class="price-svg"') == 1
-    assert 'Ortak bazlı' in r.text and 'Sentetik' in r.text
-    assert f'<option value="{newest_day}" selected>' in r.text
-    for item in fx.disclosures_by_day[newest_day]:
-        assert item['symbol'] in r.text
+    assert '<option value="" selected>Tüm Günler (57)</option>' in r.text
+    assert all(f'<option value="{day["day"]}"' in r.text for day in fx.days)
+    assert 'Toplam <b>57</b> · Filtreye uyan <b>57</b> · Gösterilen <b>5</b>' in r.text
+    assert 'href="/days">Tüm arşiv (57)' in r.text
+    assert re.findall(r'data-news-id="([^"]+)"', r.text) == [
+        '9900047', '9900053', '9900043', '9900041', '9900039',
+    ]
+    assert 'Sentetik fiyat örneği — SGL1 ve XU100' in r.text
+    assert 'Bu grafik 4 Kasım inceleme örneğinden ayrıdır ve gün filtresinden bağımsızdır.' in r.text
+    assert r.text.count('12 Kas 2026 = 100') == 1
+    assert r.text.index('<h1>Finansal Genel Bakış</h1>') < r.text.index('İnceleme örneği · 4 Kasım')
+    assert r.text.index('İnceleme örneği · 4 Kasım') < r.text.index('<form class="filter-form')
+    assert r.text.index('<form class="filter-form') < r.text.index('data-news-id=')
+    assert '8,4 milyon TL' in r.text and '840 milyon TL' in r.text
+    assert '+4,2%' in r.text and '+1,7%' in r.text
 
-    r_day = client.get('/genel?gun=2026-11-04&kontrol=flagged')
-    assert r_day.status_code == 200
-    _assert_security_headers(r_day, expect_no_store=True)
-    assert 'SGL1' in r_day.text
-    assert r_day.text.count('data-featured="1"') <= 3
+    submitted = client.get('/genel?gun=&sirket=&onem=&kontrol=')
+    assert submitted.status_code == 200
+    _assert_security_headers(submitted, expect_no_store=True)
+    assert submitted.text == r.text
 
-    r_sym = client.get('/genel?sirket=SGL1&onem=high')
-    assert r_sym.status_code == 200
-    assert '<span class="ticker-pill">SGL1</span>' in r_sym.text
-    assert r_sym.text.count('<svg class="price-svg"') == 1
+
+@pytest.mark.parametrize('day', ['invalid', '2026-11-01'])
+def test_overview_rejects_invalid_day(client, day):
+    response = client.get('/genel', params={'gun': day})
+    assert response.status_code == 400
+    assert 'Geçersiz gün filtresi.' in response.text
+    assert response.text.count('<div class="demo-banner">') == 1
+    assert '<p class="overview-disclaimer">' not in response.text
+
+
+def test_overview_day_and_importance_filters_keep_same_price_example(client):
+    svg_pattern = r'<svg class="price-svg".*?</svg>'
+    price_example = client.get('/genel?gun=2026-11-13&fiyat=9900055')
+    assert price_example.status_code == 200
+    chart = re.findall(svg_pattern, price_example.text, re.S)
+    assert len(chart) == 1
+    assert '+4,2%' in price_example.text and '+1,7%' in price_example.text
+
+    all_days = client.get('/genel?gun=')
+    assert all_days.status_code == 200
+    day = client.get('/genel?gun=2026-11-04')
+    assert day.status_code == 200
+    assert 'Toplam <b>57</b> · Filtreye uyan <b>2</b> · Gösterilen <b>2</b>' in day.text
+    assert re.findall(r'data-news-id="([^"]+)"', day.text) == ['9900041', '9900042']
+
+    flagged = client.get('/genel?gun=2026-11-04&kontrol=flagged')
+    assert flagged.status_code == 200
+    _assert_security_headers(flagged, expect_no_store=True)
+    assert 'Toplam <b>57</b> · Filtreye uyan <b>1</b> · Gösterilen <b>1</b>' in flagged.text
+    assert re.findall(r'data-news-id="([^"]+)"', flagged.text) == ['9900041']
+    assert 'href="/day/2026-11-04#s9900041">Kaynağı incele' in flagged.text
+    row = re.search(r'<li class="overview-record flag" data-news-id="9900041">.*?</li>', flagged.text, re.S).group()
+    assert 'href="/day/2026-11-04#s9900041"' in row
+    assert '8.400.000 TL</b><small class="muted">Kaynak tutarı' in row
+    assert '840.000.000' not in row and 'Hatalı hazır model çıktısı' not in row
+
+    high = client.get('/genel?sirket=SGL1&onem=high')
+    assert high.status_code == 200
+    assert '<option value="high" selected>Yüksek önem</option>' in high.text
+    assert re.findall(r'data-news-id="([^"]+)"', high.text) == ['9900055', '9900025']
+
+    for response in (all_days, day, flagged, high):
+        assert response.text.count('<p class="overview-disclaimer">') == 1
+        assert '<div class="demo-banner">' not in response.text
+        assert re.findall(svg_pattern, response.text, re.S) == chart
+
+
+@pytest.mark.parametrize(
+    ('news_id', 'symbol', 'stock_return'), [('9900041', 'SGL1', '+7,0%'), ('9900042', 'BLS2', '-9,7%')]
+)
+def test_overview_detail_price_links_select_the_requested_disclosure(client, news_id, symbol, stock_return):
+    detail = client.get('/day/2026-11-04')
+    assert detail.status_code == 200
+    assert f'href="/genel?gun=2026-11-04&amp;fiyat={news_id}"' in detail.text
+    svg_pattern = r'<svg class="price-svg".*?</svg>'
+    fixed_chart = re.findall(svg_pattern, client.get('/genel?gun=2026-11-04').text, re.S)
+
+    linked = client.get(f'/genel?gun=2026-11-04&fiyat={news_id}')
+    assert linked.status_code == 200
+    linked_charts = re.findall(svg_pattern, linked.text, re.S)
+    assert len(linked_charts) == 2
+    assert linked_charts[:1] == fixed_chart
+    assert linked_charts[1] != fixed_chart[0]
+    assert f'aria-label="{symbol} ve XU100 tepki grafiği"' in linked_charts[1]
+    assert f'Sentetik fiyat tepkisi · {symbol} · 4 Kas 2026' in linked.text
+    assert f'<b>{symbol}</b> {stock_return}' in linked.text
+
+
+@pytest.mark.parametrize(
+    ('case', 'expected'),
+    [
+        ('scenario_unlinked', 'Kaynak tutarı belirsiz'),
+        ('source_amount_missing', '8.400.000 TL'),
+        ('both_missing', 'Kaynak tutarı belirsiz'),
+    ],
+)
+def test_overview_sgl1_missing_source_never_uses_model_output(tmp_path, case, expected):
+    raw = json.loads(DEFAULT_FIXTURE_PATH.read_text(encoding='utf-8'))
+    scenario = next(sc for sc in raw['scenarios'] if sc['code'] == 'SGL1')
+    if case == 'scenario_unlinked':
+        # Keep the required scenario count, but link this scenario to another SGL1 disclosure.
+        scenario.update(news_id='9900055', source_ref='/day/2026-11-13#s9900055')
+    else:
+        scenario.pop('source_amount')
+        if case == 'both_missing':
+            scenario.pop('highlight')
+    fixture_path = tmp_path / 'fixture.json'
+    fixture_path.write_text(json.dumps(raw), encoding='utf-8')
+    with TestClient(create_app(fixture_path=fixture_path), base_url='https://testserver') as client:
+        response = client.get('/genel?gun=2026-11-04')
+
+    assert response.status_code == 200
+    row = re.search(r'<li class="overview-record flag" data-news-id="9900041">.*?</li>', response.text, re.S).group()
+    assert f'<b>{expected}</b>' in row
+    assert 'href="/day/2026-11-04#s9900041"' in row
+    assert '840.000.000' not in row and '840 milyon' not in row
+    if case == 'source_amount_missing':
+        assert '<dt>Kaynakta bildirilen tutar</dt><dd>8.400.000 TL</dd>' in response.text
+        assert '<dt>Hatalı hazır model çıktısı</dt><dd class="overview-error">840 milyon TL</dd>' in response.text
+    else:
+        assert '840 milyon TL' not in response.text
 
 
 @pytest.mark.parametrize(
     ('params', 'day', 'news_id'),
     [
-        ({'sirket': 'SGL1'}, '2026-11-13', '9900055'),
-        ({'sirket': 'SVN1'}, '2026-11-13', None),
+        ({'sirket': 'SGL1', 'gun': '2026-11-13'}, '2026-11-13', '9900055'),
+        ({'sirket': 'SVN1', 'gun': '2026-11-13'}, '2026-11-13', None),
         ({'sirket': 'SGL1', 'gun': '2026-11-04'}, '2026-11-04', '9900041'),
     ],
 )
@@ -133,12 +238,14 @@ def test_overview_company_filter_stays_within_selected_day(client, params, day, 
 
     assert response.status_code == 200
     assert f'<option value="{day}" selected>' in response.text
+    assert response.text.count('<svg class="price-svg"') == 1
     if news_id is None:
         assert 'Seçilen filtrelere uyan sentetik bildirim bulunamadı.' in response.text
-        assert 'data-featured="1"' not in response.text
+        assert 'Toplam <b>57</b> · Filtreye uyan <b>0</b> · Gösterilen <b>0</b>' in response.text
+        assert 'data-news-id=' not in response.text
     else:
-        assert response.text.count('data-featured="1"') == 1
-        assert f'fiyat={news_id}"' in response.text
+        assert re.findall(r'data-news-id="([^"]+)"', response.text) == [news_id]
+        assert f'href="/day/{day}#s{news_id}"' in response.text
 
 
 def test_research_scenarios_and_lexical_search(client):

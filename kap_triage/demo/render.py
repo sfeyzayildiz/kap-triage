@@ -22,6 +22,8 @@ DEMO_NAV_LINKS = (
 )
 
 LEVEL_LABELS = {'high': 'Yüksek önem', 'medium': 'Orta önem', 'low': 'Düşük önem'}
+REVIEW_EXAMPLE_ID = '9900041'
+PRICE_EXAMPLE_ID = '9900055'
 EVENT_LABELS = {
     'tender': 'İhale',
     'order': 'Sipariş',
@@ -99,15 +101,39 @@ border-radius:6px;padding:6px 12px;margin:0 0 12px;font-size:.82rem;color:var(--
 .card.flag,.panel-box.flag-box{border-left:3px solid var(--red)}
 .card.high,.panel-box.warn-box{border-left:3px solid var(--amber)}
 .row-between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.hero-bar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 18px;flex-wrap:wrap;margin-bottom:10px}
-.hero-copy{max-width:68ch}.hero-copy p{margin:0;color:var(--muted);font-size:.93rem}
-.hero-cta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cta-alert{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:6px;
-background:var(--tint-red);border:1px solid var(--red);color:var(--red);font-size:.86rem;font-weight:700;text-decoration:none}
-.cta-alert:hover{filter:brightness(1.08)}
-.cta-alert small{font-weight:600;color:var(--ink);opacity:.9}
+.overview-disclaimer{color:var(--muted);font-size:.82rem;margin:0 0 4px}
+.overview-priority{background:var(--tint-red);border:1px solid var(--line);border-left:4px solid var(--red);
+border-radius:8px;padding:14px 16px;margin:10px 0 20px}
+.overview-priority h2{margin:0 0 12px}
+.overview-priority .eyebrow{color:var(--red)}
+.overview-amounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 12px}
+.overview-amounts div{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 10px}
+.overview-amounts dt{font-size:.78rem;color:var(--muted)}
+.overview-amounts dd{font-size:clamp(1.1rem,2.6vw,1.6rem);font-weight:750;margin:4px 0 0;white-space:nowrap}
+.overview-warning,.overview-error{color:var(--red)}
+.overview-warning,.overview-counts{margin:0}
+.overview-priority .overview-source{background:var(--ink);border-color:var(--ink);color:var(--surface);padding:8px 12px}
+.overview-source:hover{text-decoration:underline}
+.overview-source:focus-visible{outline-color:var(--ink)}
+.overview-list .row-between h2{margin:0}
+.overview-list .filter-form{margin:8px 0}
+.overview-records{list-style:none;padding:0;margin:6px 0 14px}
+.overview-columns,.overview-record{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.65fr) 10.5rem 7.5rem;
+gap:10px;padding:9px 8px;border-bottom:1px solid var(--line);font-size:.88rem;align-items:start}
+.overview-columns{font-weight:700;color:var(--muted)}
+.overview-record small{display:block}
+.overview-company{overflow-wrap:normal;word-break:normal}
+.overview-money b,.overview-record .badge{white-space:nowrap}
+.overview-reason{color:var(--red);margin-top:3px}
+.overview-chart{--price-stock:var(--green);--price-index:var(--accent);--price-label-size:10px;padding:14px 12px}
+:root[data-theme=dark] .overview-chart{--price-index:#a4c8ff}
+.overview-chart h2{margin:0 0 5px}
+.overview-chart p{margin:0 0 8px}
+.overview-chart .chart svg{max-width:none}
+.overview-chart .price-svg polyline{vector-effect:non-scaling-stroke}
+.chart-key{display:inline-block;width:1.35rem;margin-right:4px;vertical-align:middle;border-top:3px solid var(--price-stock)}
+.chart-key.index{border-top:2px dashed var(--price-index)}
 .grid-2{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start}
-.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .kpi-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
 .kpi{background:var(--surface);border:1px solid var(--line);border-top:2px solid var(--accent);border-radius:8px;padding:12px 14px;box-shadow:var(--shadow)}
 .kpi b{display:block;font-size:clamp(1.45rem,2.8vw,1.9rem);line-height:1.15;color:var(--ink)}
@@ -137,7 +163,7 @@ textarea{resize:vertical}
 .jstep small{display:block;color:var(--muted);font-size:.74rem;font-weight:700}
 .jstep b{display:block;font-size:.88rem;margin:3px 0}.jstep span{display:block;font-size:.82rem;color:var(--muted);line-height:1.38}
 .chart{margin:8px 0}.chart svg,.price-svg{width:100%;max-width:680px;height:auto;display:block}
-.chart figcaption{font-size:.83rem;margin-top:6px}.k.s{color:var(--accent)}.k.i{color:var(--muted)}
+.chart figcaption{font-size:.83rem;margin-top:6px}
 .chart-brief{display:flex;flex-wrap:wrap;gap:6px 14px;background:var(--surface-2);border:1px solid var(--line);
 border-radius:6px;padding:7px 10px;margin:6px 0 8px;font-size:.84rem;color:var(--muted)}
 .chart-brief b{color:var(--ink)}
@@ -176,8 +202,17 @@ dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:8
 dl.meta dt{color:var(--muted);font-weight:600}dl.meta dd{margin:0}
 .split-warn{background:var(--tint-red);color:var(--red);padding:8px 10px;border-radius:6px;font-size:.86rem}
 @media (min-width:1500px){.topin,main{max-width:1360px}body{font-size:1.03rem}}
-@media (max-width:960px){.grid-2,.grid-3{grid-template-columns:1fr}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.masthead{min-height:46px}nav.main-nav a{padding:6px 7px;font-size:.84rem}.filter-form,.journey,.cmp-grid,.ev-grid,.kpi-strip{grid-template-columns:1fr}dl.meta{grid-template-columns:1fr}}"""
+@media (max-width:960px){.grid-2{grid-template-columns:1fr}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.masthead{min-height:46px}nav.main-nav a{padding:6px 7px;font-size:.84rem}.journey,.cmp-grid,.ev-grid,.kpi-strip{grid-template-columns:1fr}dl.meta{grid-template-columns:1fr}
+.overview-priority{padding:12px}
+.overview-amounts dt{min-height:2lh}
+.overview-columns{display:none}
+.overview-record{grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0 0 8px;padding:10px 12px;
+background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.overview-record.flag{border-left:3px solid var(--red)}
+.overview-company,.overview-subject{grid-column:1/-1}
+.overview-record .overview-status{text-align:right}
+.overview-chart{--price-label-size:23px;padding-inline:7px}}"""
     + reliability.CSS
 )
 
@@ -230,7 +265,7 @@ def render_page(title: str, body: str, *, theme: str = 'light', current_path: st
         f'<input type="hidden" name="next" value="{_e(current_path)}">'
         f'<button class="theme-btn" type="submit">{theme_label}</button></form>'
         f'</div><nav class="main-nav" aria-label="Ana menü">{nav_items}</nav></div></header>'
-        f'<main>{banner}{body}</main></body></html>'
+        f'<main>{banner if current_path != "/genel" else ""}{body}</main></body></html>'
     )
 
 
@@ -272,12 +307,25 @@ def render_home(fixture: DemoFixture) -> str:
     )
 
 
-def _render_price_panel(item: dict) -> str:
+def _render_price_panel(item: dict, *, fixed_example: bool = False) -> str:
+    sym = item['symbol']
+    title = (
+        f'{_full_date(item["day"])} · Sentetik fiyat örneği — {sym} ve XU100'
+        if fixed_example
+        else f'Sentetik fiyat tepkisi · {sym} · {_full_date(item["day"])}'
+    )
+    heading = f'<h2>{_e(title)}</h2>'
+    independence_note = (
+        '<p class="muted">Bu grafik 4 Kasım inceleme örneğinden ayrıdır ve gün filtresinden bağımsızdır.</p>'
+        if fixed_example else ''
+    )
     chart = item.get('price_chart') or {}
     svg_data = build_overview_svg_data(chart)
     if svg_data is None:
-        return '<div class="empty-box">Seçilen sentetik bildirim için ortak bazlı fiyat serisi bulunamadı.</div>'
-    sym = item['symbol']
+        return (
+            f'{heading}{independence_note}'
+            '<div class="empty-box">Seçilen sentetik bildirim için ortak bazlı fiyat serisi bulunamadı.</div>'
+        )
     svg_html = overview_svg(sym, svg_data, label_outside=True)
     idx_map = svg_data['index_map']
     rows = []
@@ -296,28 +344,23 @@ def _render_price_panel(item: dict) -> str:
     )
     brief = (
         '<div class="chart-brief">'
-        f'<span><span class="k s">━</span> <b>{_e(sym)}</b> {tr_pct(svg_data["stock_ret"])}</span>'
-        f'<span><span class="k i">┅</span> <b>XU100 (sentetik)</b> {tr_pct(svg_data["index_ret"])}</span>'
+        f'<span><span class="chart-key" aria-hidden="true"></span><b>{_e(sym)}</b> {tr_pct(svg_data["stock_ret"])}</span>'
+        f'<span><span class="chart-key index" aria-hidden="true"></span><b>XU100</b> {tr_pct(svg_data["index_ret"])}</span>'
         f'<span><b>Ortak baz:</b> <span class="nowrap">{_e(_full_date(svg_data["base_day"]))} = 100</span></span>'
-        f'<span><b>Tepki günü:</b> <span class="nowrap">{_e(_full_date(svg_data["reaction_day"]))}</span></span>'
         '</div>'
     )
     cap = (
-        f'<span class="badge high">Sentetik · Ortak bazlı (100)</span> '
         f'Son ortak gün: {_e(_full_date(svg_data["last_common"]))}. '
         'Sentetik fiyat serisidir; nedensellik veya piyasa tahmini değildir.'
     )
     tbl = (
-        '<details><summary>Sentetik ortak bazlı seri tablosu</summary>'
+        '<details><summary>Günlük seri değerleri</summary>'
         '<div class="scroll"><table class="t"><tr><th>Tarih</th>'
-        f'<th class="n">{_e(sym)} (100 tabanlı)</th><th class="n">XU100 sentetik (100 tabanlı)</th>'
+        f'<th class="n">{_e(sym)}</th><th class="n">XU100</th>'
         f'<th class="n">Fark (puan)</th></tr>{"".join(rows)}</table></div></details>'
     )
     return (
-        f'<div class="panel-box feature"><div class="row-between">'
-        f'<h2>Sentetik fiyat tepkisi · {_e(sym)}</h2>'
-        f'<span class="badge high">Ortak bazlı · Sentetik seri</span></div>'
-        f'{brief}'
+        f'<div class="panel-box feature overview-chart">{heading}{independence_note}{brief}'
         f'<figure class="chart">{svg_html}<figcaption class="muted">{cap}</figcaption>{split_note}{tbl}</figure></div>'
     )
 
@@ -331,11 +374,10 @@ def render_overview(
     kontrol: str | None = None,
     fiyat: str | None = None,
 ) -> str:
-    """Render /genel with day/company/importance/control/price filters, max 3 featured items, and 1 price chart."""
-    effective_day = selected_day or fixture.days[0]['day']
-
+    """Render the filtered disclosure list and the independent synthetic price example."""
+    items = fixture.disclosures_by_day[selected_day] if selected_day else fixture.disclosures
     filtered = []
-    for item in fixture.disclosures_by_day[effective_day]:
+    for item in items:
         if symbol and item['symbol'] != symbol:
             continue
         if onem and item['importance']['level'] != onem:
@@ -346,7 +388,7 @@ def render_overview(
             continue
         filtered.append(item)
 
-    # Sort featured candidates: flagged/high importance first, then score desc, then newest
+    # Preserve overview priority: review flag, importance level, score, and publication time.
     ranked = sorted(
         filtered,
         key=lambda it: (
@@ -357,106 +399,110 @@ def render_overview(
         ),
         reverse=True,
     )
-    featured = ranked[:3]
+    shown = ranked[:5]
+    total = fixture.counts['disclosures']
 
-    selected_price_item = None
-    if fiyat:
-        selected_price_item = next((it for it in filtered if it['news_id'] == fiyat), None)
-    if selected_price_item is None and featured:
-        selected_price_item = featured[0]
-
-    day_opts = ''.join(
-        f'<option value="{_e(d["day"])}"{" selected" if d["day"] == effective_day else ""}>'
-        f'{_e(d["day"])} ({d["total"]} kayıt)</option>'
+    all_selected = ' selected' if selected_day is None else ''
+    day_opts = f'<option value=""{all_selected}>Tüm Günler ({total})</option>' + ''.join(
+        f'<option value="{_e(d["day"])}"{" selected" if d["day"] == selected_day else ""}>'
+        f'{_e(_full_date(d["day"]))} ({d["total"]})</option>'
         for d in fixture.days
     )
-    sym_opts = '<option value="">Tüm şirketler (12)</option>' + ''.join(
+    sym_opts = '<option value="">Tüm şirketler</option>' + ''.join(
         f'<option value="{_e(c["symbol"])}"{" selected" if c["symbol"] == symbol else ""}>'
         f'{_e(c["symbol"])} · {_e(c["short_name"])}</option>'
         for c in fixture.companies
     )
-    onem_opts = '<option value="">Tüm önem düzeyleri</option>' + ''.join(
+    onem_opts = '<option value="">Tüm düzeyler</option>' + ''.join(
         f'<option value="{k}"{" selected" if k == onem else ""}>{_e(v)}</option>'
         for k, v in LEVEL_LABELS.items()
     )
     kontrol_opts = (
-        '<option value="">Tüm kontrol durumları</option>'
-        f'<option value="flagged"{" selected" if kontrol == "flagged" else ""}>Kontrol işareti var</option>'
+        '<option value="">Tüm durumlar</option>'
+        f'<option value="flagged"{" selected" if kontrol == "flagged" else ""}>Uyarı var</option>'
         f'<option value="clean"{" selected" if kontrol == "clean" else ""}>Uyarı yok</option>'
     )
 
-    base_params = {'gun': effective_day}
-    if symbol:
-        base_params['sirket'] = symbol
-    if onem:
-        base_params['onem'] = onem
-    if kontrol:
-        base_params['kontrol'] = kontrol
+    review_example = next((sc for sc in fixture.scenarios if sc['news_id'] == REVIEW_EXAMPLE_ID), {})
+    review_source_amount = (review_example.get('source_amount') or '').strip()
+    review_highlight = (review_example.get('highlight') or '').strip()
+    priority_block = ''
+    if review_source_amount or review_highlight:
+        source_amount = (review_source_amount or review_highlight).replace(' M TL', ' milyon TL')
+        output_millions = f'{review_example["data"]["amount"] / 1_000_000:g}'.replace('.', ',')
+        priority_block = (
+            '<article class="overview-priority" aria-labelledby="overview-priority-title">'
+            '<p class="eyebrow">İnceleme örneği · 4 Kasım</p>'
+            f'<h2 id="overview-priority-title">Önce Bak · {_e(review_example["code"])}</h2>'
+            '<dl class="overview-amounts"><div><dt>Kaynakta bildirilen tutar</dt>'
+            f'<dd>{_e(source_amount)}</dd></div>'
+            '<div><dt>Hatalı hazır model çıktısı</dt>'
+            f'<dd class="overview-error">{_e(output_millions)} milyon TL</dd>'
+            '</div></dl><div class="row-between">'
+            '<p class="overview-warning"><strong>100 kat fark · İnsan incelemesi gerekli</strong></p>'
+            f'<a class="btn-sec overview-source" href="{_e(review_example["source_ref"])}">'
+            'Kaynağı incele →</a></div></article>'
+        )
 
-    cards_html = []
-    for item in featured:
-        nid = item['news_id']
-        cls = ' flag' if item['needs_review'] else (' high' if item['importance']['level'] == 'high' else '')
+    rows = []
+    for item in shown:
         status_badge = (
             '<span class="badge flag">Kontrol et</span>'
             if item['needs_review']
             else '<span class="badge ok">Uyarı yok</span>'
         )
-        lvl = LEVEL_LABELS.get(item['importance']['level'], item['importance']['level'])
-        p_query = urlencode({**base_params, 'fiyat': nid})
-        is_chart = selected_price_item is not None and selected_price_item['news_id'] == nid
-        reasons_html = ''
-        if item['needs_review_reasons']:
-            reasons_html = (
-                '<p class="muted"><b>Kontrol gerekçeleri:</b> '
-                + _e(' · '.join(_reason_tr(r) for r in item['needs_review_reasons']))
-                + '</p>'
-            )
-        cards_html.append(
-            f'<article class="card{cls}" data-featured="1">'
-            f'<div class="row-between"><div><span class="ticker-pill">{_e(item["symbol"])}</span> '
-            f'<b>{_e(item["company"])}</b> <span class="muted">· <span class="nowrap">{_e(item["day"])}</span></span></div>'
-            f'<div><span class="badge high">{_e(lvl)} (skor {item["importance"]["score"]})</span> {status_badge}</div></div>'
-            f'<div class="big-val">{_e(fmt_amount(item["amount"], item["currency"]))}</div>'
-            f'<p>{_e(item.get("subject") or "Yeni iş ilişkisi")} · '
-            f'{_e(EVENT_LABELS.get((item.get("event_type") or "").lower(), "Sözleşme"))}</p>'
-            f'{reasons_html}'
-            f'<div class="actions">'
-            f'<a class="qbtn{" active" if is_chart else ""}" href="/genel?{_e(p_query)}">Fiyat grafiğini göster</a>'
-            f'<a class="qbtn" href="{_e(item["source_ref"])}">Kaynak bildirime git →</a>'
-            '</div></article>'
+        reasons = ' · '.join(_reason_tr(code) for code in item['needs_review_reasons'])
+        reasons_html = f'<small class="overview-reason">{_e(reasons)}</small>' if reasons else ''
+        if item['news_id'] == REVIEW_EXAMPLE_ID:
+            source_amount = review_highlight or review_source_amount
+            amount = source_amount or 'Kaynak tutarı belirsiz'
+            amount_note = '<small class="muted">Kaynak tutarı</small>' if source_amount else ''
+        else:
+            amount = fmt_amount(item['amount'], item['currency'])
+            amount_note = ''
+        row_class = 'overview-record flag' if item['needs_review'] else 'overview-record'
+        rows.append(
+            f'<li class="{row_class}" data-news-id="{_e(item["news_id"])}"><div class="overview-company">'
+            f'<a href="{_e(item["source_ref"])}"><span class="ticker-pill">{_e(item["symbol"])}</span> '
+            f'{_e(item["company"])}</a><small class="muted">{_e(_full_date(item["day"]))}</small></div>'
+            f'<div class="overview-subject">{_e(item.get("subject") or "Yeni iş ilişkisi")}{reasons_html}</div>'
+            f'<div class="overview-money"><b>{_e(amount)}</b>{amount_note}</div>'
+            f'<div class="overview-status">{status_badge}'
+            f'<small class="muted">{_e(LEVEL_LABELS[item["importance"]["level"]])}</small></div></li>'
         )
 
-    featured_block = (
-        f'<div class="grid-3">{"".join(cards_html)}</div>'
-        if cards_html
+    list_block = (
+        '<div class="overview-columns" aria-hidden="true"><span>Bildirim</span><span>Konu ve inceleme nedeni</span>'
+        '<span>Tutar</span><span>Durum</span></div>'
+        f'<ul class="overview-records" role="list">{"".join(rows)}</ul>'
+        if rows
         else '<div class="empty-box">Seçilen filtrelere uyan sentetik bildirim bulunamadı.</div>'
     )
-    price_block = _render_price_panel(selected_price_item) if selected_price_item else ''
-
-    sgl1_sc = fixture.scenario_by_code.get('SGL1')
-    sgl1_href = sgl1_sc['source_ref'] if sgl1_sc else '/day/2026-11-04#s9900041'
+    price_example = fixture.disclosure_by_id.get(PRICE_EXAMPLE_ID)
+    price_block = _render_price_panel(price_example, fixed_example=True) if price_example else ''
+    # Existing detail-page links can still request a disclosure's own chart.
+    linked_price_item = next(
+        (item for item in filtered if item['news_id'] == fiyat and fiyat != PRICE_EXAMPLE_ID), None
+    )
+    linked_price_block = _render_price_panel(linked_price_item) if linked_price_item else ''
 
     return (
-        '<section><div class="hero-bar"><div class="hero-copy">'
-        '<div class="eyebrow">Finansal genel bakış · Sentetik demo</div>'
-        '<h1>Sabah özeti ve filtreleme</h1>'
-        '<p>KAP “Yeni İş İlişkisi” bildirimlerinden tutar ve koşulları çıkarır; uyuşmazlık ve talimat risklerini insan incelemesine ayırır.</p>'
-        '</div><div class="hero-cta">'
-        f'<a class="cta-alert" href="{_e(sgl1_href)}">4 Kasım · SGL1 inceleme örneği →</a>'
-        '</div></div>'
+        '<p class="overview-disclaimer">Sentetik demo · Bildirimler ve fiyatlar örnektir.</p>'
+        '<h1>Finansal Genel Bakış</h1>'
+        f'{priority_block}'
+        '<section class="overview-list" aria-labelledby="overview-list-title">'
+        '<div class="row-between"><h2 id="overview-list-title">Bildirim Listesi</h2>'
+        f'<a class="btn-sec" href="/days">Tüm arşiv ({total}) →</a></div>'
         '<form class="filter-form panel-box" method="get" action="/genel">'
         f'<label>Gün<select name="gun">{day_opts}</select></label>'
         f'<label>Şirket<select name="sirket">{sym_opts}</select></label>'
         f'<label>Önem<select name="onem">{onem_opts}</select></label>'
         f'<label>Kontrol<select name="kontrol">{kontrol_opts}</select></label>'
         '<div class="actions" style="margin:0"><button class="primary" type="submit">Filtrele</button>'
-        '<a class="btn-sec" href="/genel">Temizle</a></div></form></section>'
-        f'<div class="row-between"><h2>Öne çıkan kayıtlar (en fazla 3)</h2>'
-        f'<span class="muted">Seçili görünüm: <b>{len(filtered)}</b> / {fixture.counts["disclosures"]} kayıt · '
-        f'<span class="nowrap">{_e(effective_day)}</span></span></div>'
-        f'{featured_block}'
-        f'{price_block}'
+        '<a class="btn-sec" href="/genel">Temizle</a></div></form>'
+        f'<p class="muted overview-counts">Toplam <b>{total}</b> · Filtreye uyan <b>{len(filtered)}</b> · '
+        f'Gösterilen <b>{len(shown)}</b></p>{list_block}</section>'
+        f'{price_block}{linked_price_block}'
     )
 
 
