@@ -46,9 +46,11 @@ This branch provides two separate web entry points so the interface can be demon
 Run the isolated demo locally from the repo root (Python 3.12 with `fastapi==0.160.0` and `uvicorn==0.37.0`; no DuckDB or Ollama required):
 
 ```sh
-python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765
+python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765 --no-access-log
 # open http://127.0.0.1:8765/genel
 ```
+
+Use this loopback HTTP address for local testing and HTTPS for hosted demos. Keep Uvicorn access logging disabled in both cases. If you use a reverse proxy, configure its logs to omit query strings so that research input is kept out of access logs.
 
 *Branch test note. The partial offline run on `2367e29` passed **175 tests**. It skipped four test files that depend on approvals (`tests/test_app.py`, `tests/test_approvals.py`, `tests/test_mail_mcp.py`, and `tests/test_system.py`) because `langgraph-checkpoint-sqlite==3.0.3` was unavailable in the local cache. On `bc78829`, all **30 demo and chart tests** passed (`tests/test_demo.py` and `tests/test_charts.py`).*
 

@@ -3,16 +3,18 @@
 Security and operational boundaries:
 - Completely separate from kap_triage.web.app and kap_triage.web.system (never imported or mounted).
 - Validates the versioned synthetic fixture (v1.json) at startup; invalid fixtures halt startup.
-- Strict Host allowlist and full HTTPS Origin validation for POST requests BEFORE reading the body.
+- Strict Host allowlist and exact Origin validation for POST requests BEFORE reading the body.
+  HTTPS supports the configured origin allowlist. HTTP is limited to same-origin loopback requests.
 - Strict security headers (CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff,
-  Referrer-Policy: no-referrer) on every response including errors.
+  Referrer-Policy: strict-origin) on every response including errors.
 - __Host-kap_demo_theme cookie with Secure, HttpOnly, SameSite=Strict, Path=/, no Domain.
 - Cache-Control: no-store on theme and user-input-dependent responses.
 - Strict input limits: raw query <= 2 KiB, streamed raw body <= 16 KiB, <= 16 form fields,
   kart text <= 1,200 decoded chars; rejects duplicate, unknown, and malformed inputs.
 - Per-worker concurrency caps: max 16 concurrent content requests and max 8 concurrent POST requests,
   returning 503 when saturated and releasing slots on error or client disconnect.
-- Zero logging or persistence of user input, query strings, cookies, or request bodies; zero shared user state.
+- No application logging or persistence of user input, query strings, cookies, or request bodies.
+  Run with Uvicorn access logging disabled and keep query strings out of any reverse proxy logs.
 """
 
 import json
@@ -45,6 +47,8 @@ MAX_CONCURRENT_CONTENT = 16
 MAX_CONCURRENT_POST = 8
 
 _DEFAULT_HOSTS = ('127.0.0.1', 'localhost', 'testserver')
+_LOCAL_HTTP_HOSTS = frozenset({'127.0.0.1', 'localhost'})
+_LOOPBACK_PEERS = frozenset({'127.0.0.1', '::1'})
 _HOST_CHARS_RE = re.compile(r'^[A-Za-z0-9.\-:]+$')
 _BAD_PCT_RE = re.compile(r'%(?![0-9A-Fa-f]{2})')
 _DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
@@ -111,17 +115,26 @@ def _host_allowed(host_header: str | None, allowed_hosts: frozenset[str]) -> tup
     return False, ''
 
 
-def _https_origin_ok(
-    origin_values: list[str],
+def _post_origin_ok(
+    request: Request,
     canonical_host: str,
     allowed_origins: frozenset[str] | None,
 ) -> bool:
-    """Require a single exact HTTPS Origin matching the allowlisted host or explicit origin allowlist."""
+    """Validate a single HTTPS origin or require an exact origin on direct loopback HTTP."""
+    origin_values = request.headers.getlist('origin')
     if len(origin_values) != 1:
         return False
     origin = origin_values[0]
     if not origin or len(origin) > 300 or any(c.isspace() for c in origin):
         return False
+    if origin.startswith('http://'):
+        return (
+            request.scope.get('scheme') == 'http'
+            and canonical_host.partition(':')[0] in _LOCAL_HTTP_HOSTS
+            and request.client is not None
+            and request.client.host in _LOOPBACK_PEERS
+            and origin == f'http://{canonical_host}'
+        )
     try:
         parsed = urlparse(origin)
     except ValueError:
@@ -158,7 +171,8 @@ def _security_headers(content_type: str, *, no_store: bool = False, location: st
         'Content-Security-Policy': CSP,
         'X-Frame-Options': 'DENY',
         'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer',
+        # Preserve the Origin of native forms without disclosing a URL path or query in the Referer.
+        'Referrer-Policy': 'strict-origin',
     }
     if no_store:
         headers['Cache-Control'] = 'no-store'
@@ -316,8 +330,8 @@ def create_app(
             return _error_response(request, 414, 'Sorgu dizisi 2 KiB sınırını aşıyor.')
 
         is_post = request.method == 'POST'
-        if is_post and not _https_origin_ok(request.headers.getlist('origin'), canonical_host, origins):
-            return _error_response(request, 403, 'POST istekleri için geçerli HTTPS Origin gereklidir.')
+        if is_post and not _post_origin_ok(request, canonical_host, origins):
+            return _error_response(request, 403, 'POST için izinli bir Origin gerekir. HTTP yalnızca yerel kullanım içindir.')
 
         is_health = request.url.path == '/healthz' and request.method == 'GET'
         acquired_content = False

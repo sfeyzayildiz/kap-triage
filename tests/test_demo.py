@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import sys
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 import pytest
@@ -32,7 +33,7 @@ def _assert_security_headers(resp, *, expect_no_store: bool | None = None):
     assert resp.headers.get('content-security-policy') == CSP
     assert resp.headers.get('x-frame-options') == 'DENY'
     assert resp.headers.get('x-content-type-options') == 'nosniff'
-    assert resp.headers.get('referrer-policy') == 'no-referrer'
+    assert resp.headers.get('referrer-policy') == 'strict-origin'
     if expect_no_store is True:
         assert resp.headers.get('cache-control') == 'no-store'
 
@@ -428,6 +429,53 @@ def test_theme_cookie_and_two_independent_clients(demo_app):
     )
     assert r_ext.status_code == 303
     assert r_ext.headers['location'] == '/'
+
+
+@pytest.mark.parametrize('host', ['127.0.0.1', 'localhost'])
+def test_loopback_http_accepts_same_origin_demo_forms(demo_app, host):
+    origin = f'http://{host}:8765'
+    with TestClient(demo_app, base_url=origin, client=('127.0.0.1', 50000)) as client:
+        _assert_security_headers(client.get('/genel'))
+        theme = client.post('/tema', data={'theme': 'dark', 'next': '/genel'},
+                            headers={'Origin': origin}, follow_redirects=False)
+        assert theme.status_code == 303
+        assert theme.headers['location'] == '/genel'
+        assert 'Secure' in theme.headers['set-cookie']
+        _assert_security_headers(theme, expect_no_store=True)
+        scenario = demo_app.state.fixture.scenario_by_code['SGL1']
+        card = client.post('/kart', data={'text': scenario['text']}, headers={'Origin': origin})
+        assert card.status_code == 200
+        assert 'class="kart-amt-src"' in card.text
+        _assert_security_headers(card, expect_no_store=True)
+
+
+@pytest.mark.parametrize(
+    ('base_url', 'peer', 'origin'),
+    [
+        ('http://127.0.0.1:8765', '127.0.0.1', 'null'),
+        ('http://127.0.0.1:8765', '127.0.0.1', 'http://localhost:8765'),
+        ('http://127.0.0.1:8765', '127.0.0.1', 'http://127.0.0.1:8766'),
+        ('http://127.0.0.1:8765', '192.0.2.1', 'http://127.0.0.1:8765'),
+        ('http://demo.example', '127.0.0.1', 'http://demo.example'),
+        ('https://127.0.0.1:8765', '127.0.0.1', 'http://127.0.0.1:8765'),
+        ('https://demo.example', '127.0.0.1', 'null'),
+        ('https://demo.example', '127.0.0.1', 'https://other.example'),
+    ],
+)
+def test_demo_forms_reject_opaque_cross_origin_and_non_local_http(base_url, peer, origin):
+    demo = create_app(allowed_hosts=frozenset({'127.0.0.1', 'localhost', 'demo.example'}))
+    with TestClient(demo, base_url=base_url, client=(peer, 50000)) as client:
+        for path, form in (('/tema', {'theme': 'dark'}), ('/kart', {'text': 'örnek'})):
+            response = client.post(path, data=form, headers={'Origin': origin})
+            assert response.status_code == 403
+            assert 'Origin gerekir' in response.text
+            _assert_security_headers(response, expect_no_store=True)
+
+
+def test_readme_demo_command_disables_uvicorn_access_log():
+    readme = (Path(__file__).resolve().parents[1] / 'README.md').read_text(encoding='utf-8')
+    command = next(line for line in readme.splitlines() if line.startswith('python -m uvicorn kap_triage.demo.app:app '))
+    assert '--no-access-log' in command.split()
 
 
 def test_host_origin_and_input_limits(client):
