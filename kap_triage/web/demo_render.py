@@ -50,7 +50,7 @@ def render_journey(steps, caption=None, heading='Bildirimin yolculuğu'):
     return f'<div class="journey-wrap"><h3>{_escape(str(heading))}</h3><div class="journey">{nodes}</div>{note}</div>'
 
 
-def overview_svg(symbol, data):
+def overview_svg(symbol, data, *, label_outside=False):
     """Labeled inline SVG for stock vs XU100 on the same pre-reaction base date, with broken XU100 gaps."""
     s = data['stock']
     idx_map = data['index_map']
@@ -62,12 +62,14 @@ def overview_svg(symbol, data):
     pad_v = (hi - lo) * 0.08
     lo, hi = lo - pad_v, hi + pad_v
     n = len(s)
+    oh = OH + 10 if label_outside else OH
+    pad_t = 32 if label_outside else OPAD_T
     x = lambda i: OPAD_L + i * (OW - OPAD_L - OPAD_R) / (n - 1)
-    y = lambda v: OPAD_T + (hi - v) * (OH - OPAD_T - OPAD_B) / (hi - lo)
+    y = lambda v: pad_t + (hi - v) * (oh - pad_t - OPAD_B) / (hi - lo)
     pts_str = lambda seq: ' '.join(f'{x(i):.1f},{y(v):.1f}' for i, v in seq)
 
     parts = [
-        f'<svg class="price-svg" viewBox="0 0 {OW} {OH}" role="img" '
+        f'<svg class="price-svg" viewBox="0 0 {OW} {oh}" role="img" '
         f'aria-label="{_escape(symbol)} ve XU100 tepki grafiği ({_full_date(data["base_day"])} = 100)">',
     ]
     for tick in (hi - pad_v, 100.0, lo + pad_v):
@@ -85,13 +87,23 @@ def overview_svg(symbol, data):
         )
     mx = x(mark_i)
     parts.append(
-        f'<line x1="{mx:.1f}" x2="{mx:.1f}" y1="{OPAD_T}" y2="{OH - OPAD_B}" '
+        f'<line x1="{mx:.1f}" x2="{mx:.1f}" y1="{pad_t}" y2="{oh - OPAD_B}" '
         'style="stroke:var(--amber);stroke-width:1.6;stroke-dasharray:4 3"/>'
     )
-    lbl_anchor = 'start' if mx < OW - 110 else 'end'
-    lbl_dx = 5 if lbl_anchor == 'start' else -5
+    if label_outside:
+        if mx < OPAD_L + 75:
+            lbl_anchor, lbl_x = 'start', max(float(OPAD_L), mx)
+        elif mx > OW - OPAD_R - 75:
+            lbl_anchor, lbl_x = 'end', min(float(OW - OPAD_R), mx)
+        else:
+            lbl_anchor, lbl_x = 'middle', mx
+        lbl_y = 14
+    else:
+        lbl_anchor = 'start' if mx < OW - 110 else 'end'
+        lbl_x = mx + (5 if lbl_anchor == 'start' else -5)
+        lbl_y = pad_t + 11
     parts.append(
-        f'<text x="{mx + lbl_dx:.1f}" y="{OPAD_T + 11}" text-anchor="{lbl_anchor}" '
+        f'<text x="{lbl_x:.1f}" y="{lbl_y}" text-anchor="{lbl_anchor}" '
         f'style="fill:var(--amber);font-size:11px;font-weight:600">Tepki günü ({_escape(_short_date(data["reaction_day"]))})</text>'
     )
     for seg in data['index_segments']:
@@ -112,7 +124,7 @@ def overview_svg(symbol, data):
         x_ticks.insert(1, (mark_i, _short_date(s[mark_i][0]), 'middle'))
     for i, text, anchor in x_ticks:
         parts.append(
-            f'<text x="{x(i):.1f}" y="{OH - 10}" text-anchor="{anchor}" '
+            f'<text x="{x(i):.1f}" y="{oh - 10}" text-anchor="{anchor}" '
             f'style="fill:var(--muted);font-size:11px">{_escape(text)}</text>'
         )
     parts.append('</svg>')

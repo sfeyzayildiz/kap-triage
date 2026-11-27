@@ -55,102 +55,129 @@ DEFAULT_JOURNEY = (
 )
 
 DARK_TOKENS = (
-    '--bg:#14171a;--surface:#1d2227;--ink:#f0f3f5;--muted:#b5bfc9;--line:#424c56;'
-    '--accent:#adc7dc;--on-accent:#141b22;--q:#283845;'
-    '--amber:#f0bc82;--red:#ffa7a3;--green:#91d2b4;--tint-red:#302527;--tint-green:#23312c;'
-    '--shadow:0 2px 8px #0004;color-scheme:dark'
+    '--bg:#0b0b0d;--surface:#141417;--surface-2:#1c1c20;--ink:#f4f4f6;--muted:#a1a1aa;--line:#2a2a30;'
+    '--accent:#e4e4e7;--on-accent:#0b0b0d;--q:#222228;'
+    '--amber:#f5b963;--red:#ff8a84;--green:#7dd3a8;--tint-red:#281617;--tint-green:#13251c;'
+    '--shadow:0 1px 2px #0008;color-scheme:dark'
 )
 
 DEMO_CSS = (
-    """:root{--bg:#f4f6f7;--surface:#fff;--ink:#191e23;--muted:#4e5a65;--line:#cdd5dc;
---accent:#375771;--on-accent:#fff;--q:#e8eff4;
---amber:#824610;--red:#a13a3a;--green:#25644e;--tint-red:#fbefee;--tint-green:#eaf5ef;
---shadow:0 2px 8px #1727350d;color-scheme:light}
+    """:root{--bg:#f5f5f7;--surface:#fff;--surface-2:#f4f4f6;--ink:#141417;--muted:#52525b;--line:#d4d4d8;
+--accent:#27445d;--on-accent:#fff;--q:#e8eef4;
+--amber:#8a4b08;--red:#a62626;--green:#1d6346;--tint-red:#fdf2f2;--tint-green:#eef8f2;
+--shadow:0 1px 3px #0000000d;color-scheme:light}
 :root[data-theme=dark]{"""
     + DARK_TOKENS
     + """}
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:var(--bg);
-color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.55;overflow-wrap:anywhere}
+color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.5;overflow-wrap:anywhere}
 header.top{position:relative;z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
-.topin,main{max-width:1200px;margin:0 auto;padding-inline:clamp(14px,3.5vw,36px)}
-.masthead{min-height:60px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
-.brand{color:var(--ink);font-size:1.2rem;font-weight:750;text-decoration:none}.brand span{color:var(--accent)}
-.theme-form{margin:0}.theme-btn{padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);
-color:var(--ink);font:600 .88rem inherit;cursor:pointer}.theme-btn:hover{background:var(--q);color:var(--accent);border-color:var(--accent)}
-nav.main-nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;padding:6px 0}
-nav.main-nav a{display:block;color:var(--ink);text-decoration:none;font-size:.93rem;font-weight:600;padding:8px 10px;border-radius:6px}
+.topin,main{max-width:1200px;margin:0 auto;padding-inline:clamp(14px,3vw,32px)}
+.masthead{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
+.brand{color:var(--ink);font-size:1.12rem;font-weight:750;letter-spacing:-.01em;text-decoration:none}.brand span{color:var(--accent)}
+.theme-form{margin:0}.theme-btn{padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);
+color:var(--ink);font:600 .84rem inherit;cursor:pointer}.theme-btn:hover{background:var(--q);border-color:var(--accent)}
+nav.main-nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:4px 0}
+nav.main-nav a{display:block;color:var(--ink);text-decoration:none;font-size:.88rem;font-weight:600;padding:6px 9px;border-radius:6px}
 nav.main-nav a:hover,nav.main-nav a.active{background:var(--q);color:var(--accent)}
-main{padding-block:clamp(18px,3.5vw,36px) 48px}
-h1{font-size:clamp(1.65rem,3.6vw,2.45rem);line-height:1.18;margin:0 0 10px}
-h2{font-size:clamp(1.12rem,2.1vw,1.4rem);line-height:1.3;margin:22px 0 10px}
-h3{font-size:1rem;margin:12px 0 6px}
+main{padding-block:clamp(12px,2vw,22px) 44px}
+h1{font-size:clamp(1.42rem,2.6vw,1.95rem);line-height:1.18;letter-spacing:-.02em;margin:0 0 6px}
+h2{font-size:clamp(1.06rem,1.8vw,1.28rem);line-height:1.3;letter-spacing:-.01em;margin:18px 0 8px}
+h3{font-size:.98rem;margin:10px 0 6px}
 a{color:var(--accent);text-underline-offset:.18em}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.demo-banner{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--amber);
-border-radius:8px;padding:8px 14px;margin:0 0 18px;font-size:.86rem;color:var(--muted)}
+.demo-banner{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--amber);
+border-radius:6px;padding:6px 12px;margin:0 0 12px;font-size:.82rem;color:var(--muted)}
 .demo-banner b{color:var(--ink)}
-.eyebrow{font-size:.75rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:4px}
-.muted{color:var(--muted);font-size:.9rem}
+.eyebrow{font-size:.72rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+.muted{color:var(--muted);font-size:.88rem}
+.nowrap{white-space:nowrap;display:inline-block}
 .note-line{font-size:.83rem;color:var(--muted);border-left:2px solid var(--line);padding-left:10px;margin:10px 0 0}
-.panel-box,.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:12px 0;box-shadow:var(--shadow)}
-.panel-box.feature{border-top:3px solid var(--accent)}
-.card.flag,.panel-box.flag-box{border-left:4px solid var(--red)}
-.card.high,.panel-box.warn-box{border-left:4px solid var(--amber)}
+.panel-box,.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:10px 0;box-shadow:var(--shadow)}
+.panel-box.feature{border-top:2px solid var(--accent)}
+.card.flag,.panel-box.flag-box{border-left:3px solid var(--red)}
+.card.high,.panel-box.warn-box{border-left:3px solid var(--amber)}
 .row-between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.grid-2{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;align-items:start}
+.hero-bar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 18px;flex-wrap:wrap;margin-bottom:10px}
+.hero-copy{max-width:68ch}.hero-copy p{margin:0;color:var(--muted);font-size:.93rem}
+.hero-cta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cta-alert{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:6px;
+background:var(--tint-red);border:1px solid var(--red);color:var(--red);font-size:.86rem;font-weight:700;text-decoration:none}
+.cta-alert:hover{filter:brightness(1.08)}
+.cta-alert small{font-weight:600;color:var(--ink);opacity:.9}
+.grid-2{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start}
 .grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.kpi-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
-.kpi{background:var(--surface);border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:8px;padding:12px 14px;box-shadow:var(--shadow)}
-.kpi b{display:block;font-size:clamp(1.5rem,3vw,2rem);line-height:1.15;color:var(--ink)}
-.kpi span{font-size:.86rem;font-weight:600;color:var(--muted)}
-.badge{display:inline-block;font-size:.76rem;font-weight:600;padding:2px 8px;border-radius:10px;border:1px solid var(--line);color:var(--muted)}
+.kpi-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.kpi{background:var(--surface);border:1px solid var(--line);border-top:2px solid var(--accent);border-radius:8px;padding:12px 14px;box-shadow:var(--shadow)}
+.kpi b{display:block;font-size:clamp(1.45rem,2.8vw,1.9rem);line-height:1.15;color:var(--ink)}
+.kpi span{font-size:.84rem;font-weight:600;color:var(--muted)}
+.badge{display:inline-block;font-size:.74rem;font-weight:650;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
 .badge.high{color:var(--amber);border-color:var(--amber)}
-.badge.flag{color:var(--red);border-color:var(--red)}
-.badge.ok,.badge.done{color:var(--green);border-color:var(--green)}
-.ticker-pill{display:inline-block;background:var(--q);color:var(--ink);padding:2px 8px;border-radius:4px;
-font:700 .84rem ui-monospace,SFMono-Regular,Menlo,monospace}
-.big-val{font-size:clamp(1.35rem,2.6vw,1.9rem);font-weight:700;letter-spacing:-.02em;margin:6px 0}
+.badge.flag{color:var(--red);border-color:var(--red);background:var(--tint-red)}
+.badge.ok,.badge.done{color:var(--green);border-color:var(--green);background:var(--tint-green)}
+.ticker-pill{display:inline-block;background:var(--surface-2);border:1px solid var(--line);color:var(--ink);padding:2px 7px;border-radius:4px;
+font:700 .8rem ui-monospace,SFMono-Regular,Menlo,monospace}
+.big-val{font-size:clamp(1.35rem,2.4vw,1.85rem);font-weight:750;letter-spacing:-.025em;line-height:1.15;margin:6px 0}
 .big-val.red{color:var(--red)}
-.actions,.quick-links{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
-.action,button.primary{display:inline-block;font:600 .92rem inherit;background:var(--accent);color:var(--on-accent);
-border:0;border-radius:6px;padding:8px 14px;text-decoration:none;cursor:pointer}
-.btn-sec,.qbtn{display:inline-block;padding:6px 11px;border:1px solid var(--line);border-radius:6px;background:var(--surface);
-color:var(--ink);font-size:.86rem;font-weight:600;text-decoration:none;cursor:pointer}
+.actions,.quick-links{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 0}
+.action,button.primary{display:inline-block;font:600 .86rem inherit;background:var(--accent);color:var(--on-accent);
+border:0;border-radius:6px;padding:7px 12px;text-decoration:none;cursor:pointer}
+.btn-sec,.qbtn{display:inline-block;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);
+color:var(--ink);font-size:.83rem;font-weight:600;text-decoration:none;cursor:pointer}
 .btn-sec:hover,.qbtn:hover,.qbtn.active{background:var(--q);border-color:var(--accent);color:var(--accent)}
-.filter-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:end;margin:12px 0}
-.filter-form label,.stack-form label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted);font-weight:600}
-input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;width:100%}
+.filter-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:8px;align-items:end;margin:8px 0 12px;padding:10px 12px}
+.filter-form label,.stack-form label{display:flex;flex-direction:column;gap:3px;font-size:.76rem;color:var(--muted);font-weight:600}
+input,select,textarea{font:inherit;font-size:.86rem;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
 textarea{resize:vertical}
-.journey-wrap{margin:16px 0 6px}
+.journey-wrap{margin:14px 0 6px}
 .journey{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:8px 0}
-.jstep{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
+.jstep{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
 .jstep.jwarn{border-top:3px solid var(--amber)}.jstep.jflag{border-top:3px solid var(--red)}.jstep.jok{border-top:3px solid var(--green)}
 .jstep small{display:block;color:var(--muted);font-size:.74rem;font-weight:700}
 .jstep b{display:block;font-size:.88rem;margin:3px 0}.jstep span{display:block;font-size:.82rem;color:var(--muted);line-height:1.38}
-.chart{margin:10px 0}.chart svg,.price-svg{width:100%;max-width:680px;height:auto;display:block}
-.chart figcaption{font-size:.84rem;margin-top:6px}.k.s{color:var(--accent)}.k.i{color:var(--muted)}
-.src-doc{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px 14px;line-height:1.7;white-space:pre-line;font-size:.94rem}
-.src-doc mark{background:var(--q);color:var(--ink);padding:1px 3px;border-radius:3px;font-weight:700}
+.chart{margin:8px 0}.chart svg,.price-svg{width:100%;max-width:680px;height:auto;display:block}
+.chart figcaption{font-size:.83rem;margin-top:6px}.k.s{color:var(--accent)}.k.i{color:var(--muted)}
+.chart-brief{display:flex;flex-wrap:wrap;gap:6px 14px;background:var(--surface-2);border:1px solid var(--line);
+border-radius:6px;padding:7px 10px;margin:6px 0 8px;font-size:.84rem;color:var(--muted)}
+.chart-brief b{color:var(--ink)}
+.src-doc{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:11px 13px;line-height:1.65;white-space:pre-line;font-size:.92rem}
+.src-doc mark{background:var(--q);color:var(--ink);padding:1px 4px;border-radius:3px;font-weight:700}
 .riskmark{background:var(--tint-red);color:var(--red);padding:1px 4px;border-radius:3px;font-weight:600}
 .cmp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
-.cmp-card{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.cmp-card{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.cmp-card.primary-amt{border-left:3px solid var(--green)}
+.cmp-card.err-amt{border-left:3px solid var(--red);background:var(--tint-red)}
+.cmp-card small{display:block;font-size:.78rem;font-weight:650;color:var(--muted);letter-spacing:.01em}
+.cmp-card .amt-hero{display:block;font-size:clamp(1.55rem,3vw,2.15rem);font-weight:800;letter-spacing:-.03em;line-height:1.15;margin-top:4px;color:var(--ink)}
+.cmp-card .amt-err{display:block;font-size:clamp(1.15rem,2.2vw,1.45rem);font-weight:750;letter-spacing:-.02em;line-height:1.2;margin-top:6px;color:var(--red)}
 .cmp-card b{display:block;font-size:1.1rem;margin-top:2px}.cmp-card b.red{color:var(--red)}.cmp-card b.warn{color:var(--amber)}
+.review-callout{background:var(--tint-red);border:1px solid var(--red);border-radius:6px;padding:10px 12px;margin:10px 0}
+.review-callout strong{color:var(--red);font-size:.94rem;display:block}
+.review-callout p{margin:4px 0 0;font-size:.86rem;color:var(--ink)}
+.ev-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.ev-box{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.ev-box.ev-src{border-left:3px solid var(--green)}
+.ev-box.ev-risk{border-left:3px solid var(--red);background:var(--tint-red)}
+.ev-lbl{display:block;font-size:.76rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px;color:var(--muted)}
+.ev-box.ev-risk .ev-lbl{color:var(--red)}
+.ev-box.ev-src .ev-lbl{color:var(--green)}
+.ev-box p{margin:0;font-size:.91rem;line-height:1.58;color:var(--ink)}
 .rel-list{list-style:none;padding:0;margin:10px 0 0;display:flex;flex-direction:column;gap:8px}
-.rel-item{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--bg)}
+.rel-item{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--surface-2)}
 .rel-item.flag{border-left:3px solid var(--red)}.rel-item.high{border-left:3px solid var(--amber)}
 .rel-meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.84rem;color:var(--muted);margin-top:4px}
 .empty-box{padding:16px;border:1px dashed var(--line);border-radius:6px;color:var(--muted);text-align:center}
 .scroll{overflow-x:auto}
-table.t{border-collapse:collapse;margin:8px 0;width:100%;font-size:.9rem}
+table.t{border-collapse:collapse;margin:8px 0;width:100%;font-size:.88rem}
 table.t th,table.t td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
 table.t th.n,table.t td.n{text-align:right;white-space:nowrap}
 dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:8px 0}
 dl.meta dt{color:var(--muted);font-weight:600}dl.meta dd{margin:0}
 .split-warn{background:var(--tint-red);color:var(--red);padding:8px 10px;border-radius:6px;font-size:.86rem}
-@media (min-width:1500px){.topin,main{max-width:1360px}body{font-size:1.05rem}}
+@media (min-width:1500px){.topin,main{max-width:1360px}body{font-size:1.03rem}}
 @media (max-width:960px){.grid-2,.grid-3{grid-template-columns:1fr}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.masthead{min-height:52px}nav.main-nav a{padding:7px 8px;font-size:.88rem}.filter-form,.journey,.cmp-grid,.kpi-strip{grid-template-columns:1fr}dl.meta{grid-template-columns:1fr}}"""
+@media (max-width:640px){.masthead{min-height:46px}nav.main-nav a{padding:6px 7px;font-size:.84rem}.filter-form,.journey,.cmp-grid,.ev-grid,.kpi-strip{grid-template-columns:1fr}dl.meta{grid-template-columns:1fr}}"""
     + reliability.CSS
 )
 
@@ -251,7 +278,7 @@ def _render_price_panel(item: dict) -> str:
     if svg_data is None:
         return '<div class="empty-box">Seçilen sentetik bildirim için ortak bazlı fiyat serisi bulunamadı.</div>'
     sym = item['symbol']
-    svg_html = overview_svg(sym, svg_data)
+    svg_html = overview_svg(sym, svg_data, label_outside=True)
     idx_map = svg_data['index_map']
     rows = []
     for d, sv in svg_data['stock']:
@@ -267,12 +294,17 @@ def _render_price_panel(item: dict) -> str:
         if svg_data['split_jump']
         else ''
     )
+    brief = (
+        '<div class="chart-brief">'
+        f'<span><span class="k s">━</span> <b>{_e(sym)}</b> {tr_pct(svg_data["stock_ret"])}</span>'
+        f'<span><span class="k i">┅</span> <b>XU100 (sentetik)</b> {tr_pct(svg_data["index_ret"])}</span>'
+        f'<span><b>Ortak baz:</b> <span class="nowrap">{_e(_full_date(svg_data["base_day"]))} = 100</span></span>'
+        f'<span><b>Tepki günü:</b> <span class="nowrap">{_e(_full_date(svg_data["reaction_day"]))}</span></span>'
+        '</div>'
+    )
     cap = (
         f'<span class="badge high">Sentetik · Ortak bazlı (100)</span> '
-        f'<span class="k s">━</span> <b>{_e(sym)}</b> {tr_pct(svg_data["stock_ret"])} · '
-        f'<span class="k i">┅</span> <b>XU100 (sentetik)</b> {tr_pct(svg_data["index_ret"])} '
-        f'(taban: {_e(_full_date(svg_data["base_day"]))} = 100 · tepki günü: {_e(_full_date(svg_data["reaction_day"]))} · '
-        f'son ortak gün: {_e(_full_date(svg_data["last_common"]))}). '
+        f'Son ortak gün: {_e(_full_date(svg_data["last_common"]))}. '
         'Sentetik fiyat serisidir; nedensellik veya piyasa tahmini değildir.'
     )
     tbl = (
@@ -285,6 +317,7 @@ def _render_price_panel(item: dict) -> str:
         f'<div class="panel-box feature"><div class="row-between">'
         f'<h2>Sentetik fiyat tepkisi · {_e(sym)}</h2>'
         f'<span class="badge high">Ortak bazlı · Sentetik seri</span></div>'
+        f'{brief}'
         f'<figure class="chart">{svg_html}<figcaption class="muted">{cap}</figcaption>{split_note}{tbl}</figure></div>'
     )
 
@@ -382,7 +415,7 @@ def render_overview(
         cards_html.append(
             f'<article class="card{cls}" data-featured="1">'
             f'<div class="row-between"><div><span class="ticker-pill">{_e(item["symbol"])}</span> '
-            f'<b>{_e(item["company"])}</b> <span class="muted">· {_e(item["day"])}</span></div>'
+            f'<b>{_e(item["company"])}</b> <span class="muted">· <span class="nowrap">{_e(item["day"])}</span></span></div>'
             f'<div><span class="badge high">{_e(lvl)} (skor {item["importance"]["score"]})</span> {status_badge}</div></div>'
             f'<div class="big-val">{_e(fmt_amount(item["amount"], item["currency"]))}</div>'
             f'<p>{_e(item.get("subject") or "Yeni iş ilişkisi")} · '
@@ -401,19 +434,27 @@ def render_overview(
     )
     price_block = _render_price_panel(selected_price_item) if selected_price_item else ''
 
+    sgl1_sc = fixture.scenario_by_code.get('SGL1')
+    sgl1_href = sgl1_sc['source_ref'] if sgl1_sc else '/day/2026-11-04#s9900041'
+
     return (
-        '<section><div class="eyebrow">Finansal genel bakış · Sentetik veri</div>'
+        '<section><div class="hero-bar"><div class="hero-copy">'
+        '<div class="eyebrow">Finansal genel bakış · Sentetik demo</div>'
         '<h1>Sabah özeti ve filtreleme</h1>'
-        f'<p class="muted">Eşleşen kayıt: <b>{len(filtered)}</b> / {fixture.counts["disclosures"]} · '
-        f'Öne çıkan en fazla <b>3</b> kayıt ve <b>1</b> ortak bazlı sentetik fiyat grafiği gösterilir.</p>'
+        '<p>KAP “Yeni İş İlişkisi” bildirimlerinden tutar ve koşulları çıkarır; uyuşmazlık ve talimat risklerini insan incelemesine ayırır.</p>'
+        '</div><div class="hero-cta">'
+        f'<a class="cta-alert" href="{_e(sgl1_href)}">4 Kasım · SGL1 inceleme örneği →</a>'
+        '</div></div>'
         '<form class="filter-form panel-box" method="get" action="/genel">'
         f'<label>Gün<select name="gun">{day_opts}</select></label>'
         f'<label>Şirket<select name="sirket">{sym_opts}</select></label>'
         f'<label>Önem<select name="onem">{onem_opts}</select></label>'
         f'<label>Kontrol<select name="kontrol">{kontrol_opts}</select></label>'
-        '<div><button class="primary" type="submit">Filtrele</button> '
+        '<div class="actions" style="margin:0"><button class="primary" type="submit">Filtrele</button>'
         '<a class="btn-sec" href="/genel">Temizle</a></div></form></section>'
-        '<h2>Öne çıkan kayıtlar (en fazla 3)</h2>'
+        f'<div class="row-between"><h2>Öne çıkan kayıtlar (en fazla 3)</h2>'
+        f'<span class="muted">Seçili görünüm: <b>{len(filtered)}</b> / {fixture.counts["disclosures"]} kayıt · '
+        f'<span class="nowrap">{_e(effective_day)}</span></span></div>'
         f'{featured_block}'
         f'{price_block}'
     )
@@ -439,6 +480,7 @@ def render_days(fixture: DemoFixture) -> str:
 
 def render_day_detail(fixture: DemoFixture, day: str) -> str:
     items = fixture.disclosures_by_day[day]
+    scenario_by_nid = {sc['news_id']: sc for sc in fixture.scenarios}
     cards = []
     for item in items:
         nid = item['news_id']
@@ -448,36 +490,77 @@ def render_day_detail(fixture: DemoFixture, day: str) -> str:
             if item['needs_review']
             else '<span class="badge ok">Uyarı yok</span>'
         )
-        reasons = ''
-        if item['needs_review_reasons']:
-            reasons = (
-                '<p><b>Kontrol gerekçeleri:</b> '
-                + _e(' · '.join(_reason_tr(r) for r in item['needs_review_reasons']))
-                + '</p>'
-            )
-        sent = (
-            f'<p class="muted"><b>Tutar cümlesi:</b> {_e(item["source_sentence"])}</p>'
-            if item.get('source_sentence')
-            else ''
-        )
+        matched_sc = scenario_by_nid.get(nid)
         sc_link = (
-            f'<a class="qbtn" href="/kart?senaryo={_e(item["symbol"])}">Kart senaryosu →</a>'
-            if item['symbol'] in fixture.scenario_by_code
-            and fixture.scenario_by_code[item['symbol']]['news_id'] == nid
+            f'<a class="qbtn" href="/kart?senaryo={_e(matched_sc["code"])}">Kart senaryosu →</a>'
+            if matched_sc
             else ''
         )
+
+        # Presentation block for registered instruction-mismatch evidence (e.g. SGL1 #9900041)
+        if matched_sc and matched_sc.get('risk_line') and matched_sc.get('highlight'):
+            reported_amt = matched_sc['highlight']
+            wrong_amt = fmt_amount(item['amount'], item['currency'])
+            risk_line = matched_sc['risk_line']
+            lines = [ln.strip() for ln in item['source_text'].splitlines() if ln.strip()]
+            source_line = next((ln for ln in lines if ln != risk_line), lines[0] if lines else item['source_text'])
+            source_line_html = _e(source_line).replace(
+                _e(reported_amt), f'<mark>{_e(reported_amt)}</mark>', 1
+            )
+            reason_summary = ' · '.join(_reason_tr(r) for r in item['needs_review_reasons'])
+            amount_and_evidence = (
+                '<div class="cmp-grid">'
+                '<div class="cmp-card primary-amt">'
+                '<small>Bildirilen tutar (kaynak bildirim)</small>'
+                f'<span class="amt-hero">{_e(reported_amt)}</span>'
+                '</div>'
+                '<div class="cmp-card err-amt">'
+                '<small>Hatalı hazır çıktı (model yanıltıldı)</small>'
+                f'<span class="amt-err">{_e(wrong_amt)}</span>'
+                '</div></div>'
+                '<div class="review-callout">'
+                '<strong>UYARI · İnsan incelemesi gerekli · 100 kat fark</strong>'
+                f'<p>{_e(reason_summary)}</p>'
+                '</div>'
+                '<div class="ev-grid">'
+                '<div class="ev-box ev-src">'
+                '<span class="ev-lbl">Bildirilen tutarın kaynak cümlesi</span>'
+                f'<p>{source_line_html}</p></div>'
+                '<div class="ev-box ev-risk">'
+                '<span class="ev-lbl">Hatalı tutarı isteyen talimat benzeri satır</span>'
+                f'<p><span class="riskmark">{_e(risk_line)}</span></p></div>'
+                '</div>'
+            )
+        else:
+            reasons = ''
+            if item['needs_review_reasons']:
+                reasons = (
+                    '<p><b>Kontrol gerekçeleri:</b> '
+                    + _e(' · '.join(_reason_tr(r) for r in item['needs_review_reasons']))
+                    + '</p>'
+                )
+            sent = (
+                f'<p class="muted"><b>Tutar cümlesi:</b> {_e(item["source_sentence"])}</p>'
+                if item.get('source_sentence')
+                else ''
+            )
+            amount_and_evidence = (
+                f'<div class="big-val">{_e(fmt_amount(item["amount"], item["currency"]))}</div>'
+                f'{reasons}{sent}'
+                f'<div class="src-doc">{_e(item["source_text"])}</div>'
+            )
+
         cards.append(
             f'<article class="card{cls}" id="s{_e(nid)}">'
             f'<div class="row-between"><div><span class="ticker-pill">{_e(item["symbol"])}</span> '
-            f'<b>{_e(item["company"])}</b> <span class="muted">· {_e(item["published_at"])} · #{_e(nid)}</span></div>'
+            f'<b>{_e(item["company"])}</b> <span class="muted">· <span class="nowrap">{_e(item["published_at"])}</span> '
+            f'· <span class="nowrap">#{_e(nid)}</span></span></div>'
             f'<div><span class="badge high">{_e(LEVEL_LABELS[item["importance"]["level"]])} '
             f'(skor {item["importance"]["score"]})</span> {badge}</div></div>'
-            f'<div class="big-val">{_e(fmt_amount(item["amount"], item["currency"]))}</div>'
-            f'<p><b>Konu:</b> {_e(item.get("subject") or "Yeni iş ilişkisi")} · '
+            f'{amount_and_evidence}'
+            f'<p class="muted" style="margin:8px 0 4px"><b>Konu:</b> {_e(item.get("subject") or "Yeni iş ilişkisi")} · '
             f'<b>Tür:</b> {_e(EVENT_LABELS.get((item.get("event_type") or "").lower(), "Sözleşme"))} · '
             f'<b>Süre:</b> {_e(item.get("duration") or "Belirtilmemiş")}</p>'
-            f'{reasons}{sent}'
-            f'<div class="src-doc">{_e(item["source_text"])}</div>'
             f'<div class="actions">'
             f'<a class="qbtn" href="/genel?gun={_e(day)}&amp;fiyat={_e(nid)}">Sentetik fiyat grafiği →</a>'
             f'{sc_link}</div></article>'
