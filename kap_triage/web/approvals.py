@@ -78,16 +78,19 @@ def render():
         for day, desk in rows:
             state = graph.get_state(config(day, desk)).values
             cards.append(
-                f'<section><h2>{escape(state["subject"])}</h2><p>{escape(day)} · {escape(state["desk"])} · '
-                f'{escape(state["to"])}</p><pre>{escape(state["body"])}</pre>'
-                '<form method="post" action="/onay">'
+                '<article class="panel-box feature">'
+                '<div class="row-between"><p class="eyebrow no-margin">İnsan onayı</p>'
+                '<span class="badge warn">Karar bekliyor</span></div>'
+                f'<h2>{escape(state["subject"])}</h2><p class="muted">{escape(day)} · {escape(state["desk"])} · '
+                f'{escape(state["to"])}</p><pre class="src-doc approval-copy">{escape(state["body"])}</pre>'
+                '<form class="stack-form" method="post" action="/onay">'
                 f'<input type="hidden" name="day" value="{escape(day)}">'
                 f'<input type="hidden" name="desk" value="{escape(desk)}">'
-                '<button name="decision" value="approved" formnovalidate>Onayla</button> '
-                '<label>Ret gerekçesi <input name="reason" required></label> '
-                '<button name="decision" value="rejected">Gerekçeli Reddet</button></form></section>'
+                '<div class="actions"><button class="primary" name="decision" value="approved" formnovalidate>Onayla</button>'
+                '<label>Ret gerekçesi <input name="reason" required></label>'
+                '<button class="btn-sec" name="decision" value="rejected">Gerekçeli Reddet</button></div></form></article>'
             )
-    return '<h1>Masa e-posta onayları</h1>' + (''.join(cards) or '<p>Bekleyen e-posta yok.</p>')
+    return '<h1>Masa e-posta onayları</h1>' + (''.join(cards) or '<div class="empty-box">Bekleyen e-posta yok.</div>')
 
 
 def decide(day, desk, decision, reason, send_fn=None):

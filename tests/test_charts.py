@@ -29,10 +29,11 @@ def test_price_chart():
     assert s.startswith('<svg') and s.count('<polyline') == 2 and 'var(--amber)' in s and '<script' not in s
     assert svg([(1, 100), (2, 101)], [], None) == ''
     h = chart_html(con, 'AAA', datetime(2026, 9, 15, 19, 0))  # after 18:00 -> reaction next trading day
-    assert '<figure class="chart">' in h and 'tepki günü 2026-09-16)' in h and '))' not in h and 'AAA +' in h
+    assert '<figure class="chart">' in h and 'Tepki günü (16 Eyl)' in h and 'tepki günü 2026-09-16' in h
+    assert '<b>AAA</b> +' in h and 'class="chart-key index"' in h
     assert chart_html(con, 'ZZZ', datetime(2026, 9, 15, 10)) == ''
     h2 = chart_html(con, 'AAA', None, marks=[date(2026, 10, 5)])
-    assert 'son 29 işlem günü' in h2 and 'turuncu çentik' in h2
+    assert 'son 29 işlem günü' in h2 and 'turuncu çentik' in h2 and 'Son ortak gün: 9 Eki 2026' in h2
     assert big_jump([(1, 100), (2, 130)]) and not big_jump([(1, 100), (2, 109)])
     assert chart_for_state({'intent': 'search', 'symbol': 'AAA'}) == ''
 
@@ -47,9 +48,9 @@ def test_overview_chart_common_base_missing_index_and_empty():
     days = [
         date(2026, 9, 1) + timedelta(days=i) for i in range(40) if (date(2026, 9, 1) + timedelta(days=i)).weekday() < 5
     ]
-    # Drop one XU100 bar in the middle and the very last XU100 bar to verify broken polyline + common last date
+    # Drop XU100 bars in the middle and at the end of the plotted window.
     gap_day = days[12]
-    last_stock_day = days[-1]
+    last_stock_day = date(2026, 9, 29)
     stock_rows = [('SVN1', d, 100.0 + i * 2) for i, d in enumerate(days)]
     index_rows = [(INDEX, d, 1000.0 + i * 5) for i, d in enumerate(days) if d not in (gap_day, last_stock_day)]
     con.executemany('INSERT INTO daily_bars VALUES (?,?,?)', stock_rows + index_rows)
@@ -60,7 +61,7 @@ def test_overview_chart_common_base_missing_index_and_empty():
     data = overview_series(stock, index, pub)
     assert data['status'] == 'ok'
     assert data['base_day'] == date(2026, 9, 14) and data['reaction_day'] == date(2026, 9, 15)
-    assert data['last_common'] != last_stock_day and data['last_common'] in data['index_map']
+    assert data['stock'][-1][0] == last_stock_day and data['last_common'] == date(2026, 9, 28)
     assert len(data['index_segments']) == 2  # gap_day splits XU100 into two segments
 
     html_fig, note = overview_chart_html(con, 'SVN1', pub)
@@ -68,6 +69,13 @@ def test_overview_chart_common_base_missing_index_and_empty():
     assert html_fig.count('<polyline') == 3  # 2 XU100 segments + 1 stock line
     assert 'Tarih ve endeks değerleri tablosu' in html_fig and 'nedensellik iddiası değildir' in html_fig
     assert '14 Eyl 2026 = 100' in html_fig
+    assert '<div class="chart-brief">' in html_fig and 'class="chart-key index"' in html_fig
+    assert 'Ortak baz:' in html_fig and 'Tepki günü (15 Eyl)' in html_fig
+    assert 'viewBox="0 0 640 246"' in html_fig and 'y="14" text-anchor=' in html_fig
+    assert 'stroke="var(--price-stock,var(--accent))"' in html_fig
+    assert 'stroke="var(--price-index,var(--muted))" stroke-width="1.8" stroke-dasharray="5 3"' in html_fig
+    assert '<td>2026-09-29</td><td class="n">118,6</td><td class="n">—</td><td class="n">—</td>' in html_fig
+    assert '14 Eyl–28 Eyl kapanış değişimi' in html_fig
 
     # Missing common base date -> explicit empty state
     no_base = overview_series(stock, [(d, c) for d, c in index if d != date(2026, 9, 14)], pub)
@@ -116,20 +124,18 @@ def test_chart_html_matching_sessions_and_missing_data():
             c = 105.0
         stock_rows.append(('AAA', d, c))
     index_rows = [
-        (INDEX, d, 1000.0 if d == date(2026, 9, 14) else 1040.0)
-        for d in days
-        if d not in (gap_day, missing_end)
+        (INDEX, d, 1000.0 if d == date(2026, 9, 14) else 1040.0) for d in days if d not in (gap_day, missing_end)
     ]
     con.executemany('INSERT INTO daily_bars VALUES (?,?,?)', stock_rows + index_rows)
 
     fig = chart_html(con, 'AAA', pub)
-    assert 'AAA +10,0%' in fig and 'AAA +80,0%' not in fig
-    assert 'XU100 +4,0%' in fig
-    assert f'eksik XU100 seansı var, ortak bitiş {expected_last_common}' in fig
+    assert '<b>AAA</b> +10,0%' in fig and '<b>AAA</b> +80,0%' not in fig
+    assert '<b>XU100</b> +4,0%' in fig
+    assert 'eksik XU100 seansı var' in fig and 'Son ortak gün: 28 Eyl 2026' in fig
     assert fig.count('<polyline') == 3  # 2 broken XU100 segments + 1 stock line
 
     # Missing XU100 on the base session -> explicit missing-data notice (never silent mismatch)
-    con.execute("DELETE FROM daily_bars WHERE symbol=? AND date=?", [INDEX, date(2026, 9, 14)])
+    con.execute('DELETE FROM daily_bars WHERE symbol=? AND date=?', [INDEX, date(2026, 9, 14)])
     fig_no_base = chart_html(con, 'AAA', pub)
     assert '<figure class="chart">' in fig_no_base and 'eksik' in fig_no_base and '<svg' not in fig_no_base
 
@@ -154,7 +160,12 @@ def test_chart_html_matching_sessions_and_missing_data():
     ov_html, ov_note = overview_chart_html(con2, 'BBB', pub)
     assert ov_html == '' and '15 Eyl 2026' in ov_note and '16 Eyl' not in ov_note
     ch_missing_rx = chart_html(con2, 'BBB', pub)
-    assert '2026-09-15' in ch_missing_rx and 'eksik' in ch_missing_rx and '2026-09-16' not in ch_missing_rx and '<svg' not in ch_missing_rx
+    assert (
+        '2026-09-15' in ch_missing_rx
+        and 'eksik' in ch_missing_rx
+        and '2026-09-16' not in ch_missing_rx
+        and '<svg' not in ch_missing_rx
+    )
 
     # Missing stock close on pre-reaction XU100 session (2026-09-14) -> no_common_base / explicit missing base
     stock_no_base = [('CCC', d, 100.0 + i) for i, d in enumerate(days) if d != date(2026, 9, 14)]

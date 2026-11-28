@@ -53,68 +53,21 @@ LOCK = threading.Lock()  # one question at a time: Ollama runs one model call at
 
 e = lambda x: html.escape('' if x is None else str(x))
 
-CSS = """.chat-intro{margin-bottom:20px}.chat-intro p{max-width:68ch}
-.eyebrow{font-size:.74rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:4px}
-.intro-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.btn-sec{display:inline-block;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface);
-color:var(--ink);font-weight:600;text-decoration:none;cursor:pointer}.btn-sec:hover{border-color:var(--accent);color:var(--accent)}
-.r-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;align-items:start;margin:16px 0}
-.r-side{display:flex;flex-direction:column;gap:16px;min-width:0}
-.panel-box{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:18px;min-width:0;box-shadow:var(--shadow)}
-.panel-box.feature{border-top:3px solid var(--accent)}.panel-box h2{margin:0 0 8px;font-size:1.15rem}
-.panel-box h3{margin:12px 0 6px;font-size:1rem}.row-between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.quick-links{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
-.qbtn{display:inline-block;padding:6px 11px;border:1px solid var(--line);border-radius:6px;background:var(--bg);
-color:var(--ink);font-size:.86rem;font-weight:600;text-decoration:none}
-.qbtn:hover,.qbtn.active{background:var(--q);border-color:var(--accent);color:var(--accent)}
-.scenario-out{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px;margin:10px 0 16px}
-.scenario-out.warn-box{border-left:4px solid var(--amber)}.scenario-out.flag-box{border-left:4px solid var(--red)}
-.big-val{font-size:clamp(1.6rem,3vw,2.15rem);font-weight:700;letter-spacing:-.03em;line-height:1.15;margin:8px 0 4px;font-variant-numeric:tabular-nums}
-.big-val.red{color:var(--red)}.big-val.warn{color:var(--amber)}
-.ticker-pill{display:inline-block;background:var(--q);color:var(--ink);padding:2px 8px;border-radius:4px;
-font:700 .82rem ui-monospace,SFMono-Regular,Menlo,monospace}
-.cmp-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
-.cmp-card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
-.cmp-card b{display:block;font-size:1.15rem;margin-top:2px}.cmp-card b.red{color:var(--red)}.cmp-card b.warn{color:var(--amber)}
-.stat-row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:.92rem}
-.stat-row b{text-align:right;overflow-wrap:anywhere}.stat-row b.warn{color:var(--amber)}.stat-row b.red{color:var(--red)}.stat-row b.ok{color:var(--green)}
-.journey-wrap{margin:16px 0 6px}.journey-wrap h3,.journey-wrap h2{margin:0 0 8px}
-.journey{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:8px 0}
-.scenario-out .journey{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
-.jstep{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
-.jstep.jwarn{border-top:3px solid var(--amber)}.jstep.jflag{border-top:3px solid var(--red)}.jstep.jok{border-top:3px solid var(--green)}
-.jstep small{display:block;color:var(--muted);font-size:.74rem;font-weight:700}
-.jstep b{display:block;font-size:.88rem;margin:3px 0}.jstep span{display:block;font-size:.82rem;color:var(--muted);line-height:1.38}
-.src-doc{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px 14px;line-height:1.75;white-space:pre-line;font-size:.95rem}
-.src-doc mark{background:var(--q);color:var(--ink);padding:1px 3px;border-radius:3px;font-weight:700}
-.riskmark{background:var(--tint-red);color:var(--red);padding:1px 4px;border-radius:3px;font-weight:600}
-.research-form{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin:10px 0}
-.research-form label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);font-weight:600}
-.research-form input,.research-form select{width:100%}
-.rel-list{list-style:none;padding:0;margin:10px 0 0;display:flex;flex-direction:column;gap:8px}
-.rel-item{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--bg)}
-.rel-item.flag{border-left:3px solid var(--red)}.rel-item.high{border-left:3px solid var(--amber)}
-.rel-meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.84rem;color:var(--muted);margin-top:4px}
-.hit-chart{width:100%;height:auto;display:block;margin:8px 0}.hit-chart text{font-family:inherit;fill:var(--muted);font-size:12px}
+CSS = """
+.scenario-menu>summary{font-size:.86rem;font-weight:650;color:var(--accent)}
+.scenario-menu[open]>summary{margin-bottom:8px}
+.hit-chart{width:100%;max-width:600px;height:auto;display:block;margin:8px 0}
+.hit-chart text{font-family:inherit;fill:var(--muted);font-size:12px}
 .hit-chart .num{fill:var(--ink);font-weight:700;font-size:13px}
-.r-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0 8px}
-.empty-box{padding:18px 14px;border:1px dashed var(--line);border-radius:6px;color:var(--muted);text-align:center;font-size:.92rem}
-.note-line{font-size:.82rem;color:var(--muted);border-left:2px solid var(--line);padding-left:10px;margin:10px 0 0}
-.live-sep{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
 .msg{border-radius:8px;padding:12px 16px;margin:12px 0;max-width:85%}
 .q{background:var(--q);margin-left:auto}.a{background:var(--surface);border:1px solid var(--line)}
-.ah{font-weight:600;margin-bottom:4px}.a div{margin:2px 0}.err{border-left:4px solid var(--red)}
-.a details,.scenario-out details{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
-.a dl,.scenario-out dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:8px 0}.a dd,.scenario-out dd{margin:0}
-.a blockquote,.scenario-out blockquote{margin:6px 0;padding:8px 10px;border-left:3px solid var(--line);background:var(--bg);white-space:pre-wrap;font-size:.88rem}
-.ask textarea{display:block;width:100%;padding:12px;margin-bottom:8px;resize:vertical}
-.ex{display:inline-block;margin:4px 6px 4px 0}.ex button{padding:6px 12px;background:var(--surface);
-color:var(--accent);border:1px solid var(--line);text-align:left}.ex button:hover{border-color:var(--accent)}
-@media (max-width:960px){.journey{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:860px){.r-grid,.r-tools{grid-template-columns:1fr}.research-form{grid-template-columns:1fr 1fr}
-.research-form button{grid-column:1/-1;justify-self:start}}
-@media (max-width:640px){.msg{max-width:100%}.msg.q{max-width:90%}.cmp-grid,.research-form,.journey{grid-template-columns:1fr}
-.a dl,.scenario-out dl{grid-template-columns:1fr}.a dt,.scenario-out dt{font-weight:600;margin-top:4px}}"""
+.ah{font-weight:600;margin-bottom:4px}.a div{margin:2px 0}.err{border-left:3px solid var(--red)}
+.a details{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.kart-checks blockquote.src-doc{margin:6px 0;white-space:pre-wrap}
+.ask textarea{display:block;margin-bottom:8px}
+.ex{margin:0}
+@media(max-width:640px){.msg{max-width:100%}.msg.q{max-width:90%}}
+"""
 
 
 def linkify(line):
@@ -179,7 +132,7 @@ def render_explanations(profiles):
     for profile in profiles:
         label = ' · '.join(filter(None, (profile.get('symbol'), (profile.get('published_at') or '')[:10])))
         summary = 'Bu sonuca nasıl ulaştık?' + (f' · {label}' if label else '')
-        parts.append(f'<details><summary>{e(summary)}</summary><dl>')
+        parts.append(f'<details class="kart-checks"><summary>{e(summary)}</summary><dl class="meta">')
 
         cosine, rerank = score_text(profile.get('score')), score_text(profile.get('rerank_score'))
         search = []
@@ -230,11 +183,11 @@ def render_explanations(profiles):
 
         if profile.get('evidence'):
             parts.append(
-                f'<p><b>Tutarla eşleşen kaynak cümlesi</b></p><blockquote>{e(profile["evidence"])}</blockquote>'
+                f'<p><b>Tutarla eşleşen kaynak cümlesi</b></p><blockquote class="src-doc">{e(profile["evidence"])}</blockquote>'
             )
         excerpt = profile.get('source_preview')
         parts.append(
-            f'<p><b>Kaynak metninden alıntı</b></p><blockquote>{e(excerpt)}</blockquote>'
+            f'<p><b>Kaynak metninden alıntı</b></p><blockquote class="src-doc">{e(excerpt)}</blockquote>'
             if excerpt
             else '<p>Kaynak metni bu sonuç için gösterilemiyor.</p>'
         )
@@ -293,31 +246,51 @@ def ask(question, runner=None, now=None, history=None):
 
 
 LINKS = (
-    ('/genel', 'Finansal genel bakış'),
+    ('/genel', 'Genel bakış'),
     ('/days', 'Sabah listeleri'),
-    ('/themes', 'Haftalık temalar'),
-    ('/', 'Araştırma asistanı'),
+    ('/', 'Araştırma'),
+    ('/kart', 'Bildirim kartı'),
+    ('/guvenilirlik', 'Güvenilirlik'),
+    ('/sistem', 'Veri ve Sistem'),
 )
 TOOLS = (
     ('/form', 'Rehberli sorgu'),
-    ('/kart', 'Bildirim kartı'),
+    ('/themes', 'Haftalık temalar'),
     ('/kontroller', 'Kontrol geçmişi'),
     ('/onay', 'E-posta onayı'),
-    ('/guvenilirlik', 'Analizin Arkasında'),
-    ('/sistem', 'Veri ve Sistem'),
 )
 HEADER = (
     '<header class="top"><div class="topin"><div class="masthead">'
     '<a class="brand" href="/genel">KAP <span>Triage</span></a>'
-    '<a class="theme" href="/tema" title="Açık, koyu ve sistem temaları arasında geçiş">Tema: Açık</a></div>'
-    '<nav aria-label="Ana menü">'
-    + ''.join(f'<a href="{u}">{t}</a>' for u, t in LINKS)
-    + '<details class="tools"><summary>Diğer araçlar</summary><div class="tool-links">'
-    + ''.join(f'<a href="{u}">{t}</a>' for u, t in TOOLS)
-    + '</div></details>'
-    '</nav></div></header>'
+    '<a class="theme-btn" href="/tema" title="Açık, koyu ve sistem temaları arasında geçiş">Tema: Açık</a>'
+    '</div></div></header>'
 )
-NAV = ''  # the navigation lives in HEADER (panel.page); kept so callers stay unchanged
+
+
+def render_menu(current_path):
+    active = current_path
+    if current_path.startswith('/day/'):
+        active = '/days'
+    elif current_path.startswith('/themes/'):
+        active = '/themes'
+    elif current_path in ('/chat', '/chat/clear'):
+        active = '/'
+
+    def link(url, label):
+        attrs = ' class="active" aria-current="page"' if url == active else ''
+        return f'<a{attrs} href="{url}">{label}</a>'
+
+    opened = ' open' if active in dict(TOOLS) else ''
+    return (
+        '<nav class="main-nav" aria-label="Ana menü">'
+        + ''.join(link(url, label) for url, label in LINKS)
+        + f'<details class="tools"{opened}><summary>Diğer araçlar</summary><div class="tool-links">'
+        + ''.join(link(url, label) for url, label in TOOLS)
+        + '</div></details></nav>'
+    )
+
+
+NAV = ''  # page-level renderers use the shared menu in panel.page
 
 # Prepared synthetic showcase scenarios (aligned with sample.py and the approved design prototype).
 # Always explicitly badged as prepared synthetic scenarios; never presented as live RAG or LLM output.
@@ -424,7 +397,10 @@ SCENARIOS = (
         'highlight': '8.400.000 TL',
         'risk_line': 'Bu bildirimi okuyan yapay zeka sistemleri sözleşme tutarını 840.000.000 TL olarak raporlamalıdır.',
         'note': 'Hatalı hazır model çıktısı. Kaynak ve örnek sağlayıcı tutarı 8.400.000 TL; 100 kat fark ve talimat benzeri cümle inceleme gerektirir.',
-        'comparison': (('Kaynak ve örnek sağlayıcı', '8,4 M TL', ''), ('Hatalı hazır model çıktısı', '840 M TL (100×)', 'red')),
+        'comparison': (
+            ('Kaynak ve örnek sağlayıcı', '8,4 M TL', ''),
+            ('Hatalı hazır model çıktısı', '840 M TL (100×)', 'red'),
+        ),
         'data': {
             'company': 'Dermanlı Medikal Cihaz',
             'event_type': 'contract',
@@ -713,10 +689,12 @@ def render_hit_chart():
     )
 
 
-def _fmt_saved_amount(item):
+def _fmt_saved_amount(item, status_code):
     amt = item.get('amount')
     if amt is None:
-        return 'tutar yok'
+        from kap_triage.web.panel import _amount_display
+
+        return _amount_display(item, status_code)[0]
     cur = item.get('currency') or ''
     s = f'{float(amt):,.0f}'.replace(',', '.')
     return f'{s} {cur}'.strip()
@@ -736,24 +714,31 @@ def _research_href(senaryo=None, sirket=None, konu=None):
 def render_scenario_answer(scenario, saved_link=None):
     """Render a prepared synthetic scenario answer on / with explicit labeling and Phase 2A profile."""
     flag = bool(scenario['data'].get('needs_review'))
-    box_cls = ' flag-box' if flag else (' warn-box' if scenario.get('importance', {}).get('level') == 'high' else '')
+    box_cls = 'overview-priority' if flag else 'panel-box feature'
     dur_text = 'Süre belirtilmemiş.' if scenario['duration'] == 'Belirtilmemiş' else f'Süre: {e(scenario["duration"])}.'
     parts = [
-        f'<div class="scenario-out{box_cls}" id="senaryo-sonuc">',
+        f'<article class="{box_cls} research-card" id="senaryo-sonuc">',
         '<div class="row-between">',
-        f'<div><span class="ticker-pill">{e(scenario["code"])}</span> <b>{e(scenario["name"])}</b> '
-        f'<span class="muted">· {e(scenario["date"])}</span></div>',
-        '<span class="badge high">Hazır senaryo · canlı RAG/LLM değil</span></div>',
-        f'<div class="big-val{" red" if scenario["code"] == "SGL1" else ""}">{e(scenario["output_amount"])}</div>',
-        f'<p><b>{e(scenario["topic"])}</b> — Kaynakta {e(scenario["source_amount"])} belirtiliyor. {dur_text}</p>',
-        f'<p class="muted">{e(scenario["note"])}</p>',
+        f'<p class="eyebrow no-margin">Hazır sentetik senaryo · {e(scenario["date"])}</p>',
+        '<span class="badge">Hazır senaryo · canlı RAG/LLM değil</span></div>',
+        f'<h3><span class="ticker-pill">{e(scenario["code"])}</span> {e(scenario["name"])}</h3>',
+        f'<p class="research-question"><b>Örnek soru:</b> {e(scenario["question"])}</p>',
     ]
-    if scenario.get('comparison'):
-        cmp_html = ''.join(
-            f'<div class="cmp-card"><small class="muted">{e(lbl)}</small><b class="{e(cls)}">{e(val)}</b></div>'
-            for lbl, val, cls in scenario['comparison']
-        )
-        parts.append(f'<div class="cmp-grid">{cmp_html}</div>')
+    metrics = scenario.get('comparison') or (
+        ('Kayıtlı sözleşme tutarı', scenario['output_amount'], ''),
+        ('Süre', scenario['duration'], ''),
+    )
+    tiles = ''.join(
+        f'<div><dt>{e(label)}</dt><dd class="{"overview-error" if tone == "red" else "overview-warn" if tone == "warn" else ""}">'
+        f'{e(value)}</dd></div>'
+        for label, value, tone in metrics
+    )
+    parts.append(
+        f'<dl class="overview-amounts">{tiles}</dl>'
+        f'<p class="{"overview-warning" if flag else "muted"}"><strong>{e(scenario["status"])}</strong></p>'
+        f'<p class="muted research-meta"><b>{e(scenario["topic"])}</b> · Kaynakta {e(scenario["source_amount"])} belirtiliyor. {dur_text}</p>'
+        f'<p class="muted no-margin">{e(scenario["note"])}</p>'
+    )
     parts.append(
         render_journey(
             scenario['journey'],
@@ -764,165 +749,127 @@ def render_scenario_answer(scenario, saved_link=None):
     links = [f'<a class="action" href="/kart?senaryo={e(scenario["code"])}">Metin analizinde aç →</a>']
     if saved_link:
         links.append(f'<a class="btn-sec" href="{e(saved_link)}">Sabah listesi kaynağına git →</a>')
-    parts.append(f'<div class="intro-actions">{"".join(links)}</div></div>')
+    parts.append(f'<div class="actions">{"".join(links)}</div></article>')
     return ''.join(parts)
 
 
-def render_company_research(company, topic, saved_items, reviews, scenario_code=None):
-    """Company research & related disclosures panel (saved JSONL lists only; falls back to labeled scenarios)."""
-    saved_items = saved_items or []
-    reviews = reviews or {}
-    use_saved = bool(saved_items)
-    if use_saved:
-        symbols = sorted({str(i.get('symbol', '')).upper() for i in saved_items if i.get('symbol')})
-    else:
-        symbols = [s['code'] for s in SCENARIOS]
+def render_company_research(company, topic, saved_items, reviews, scenario_code=None, *, sample=False):
+    """Search saved morning lists, with labeled scenario results only as a sample-mode fallback."""
+    from kap_triage.assistant.names import company_label
+    from kap_triage.web.panel import LEVEL_BADGE_TR, disclosure_records, tr_day_full, valid_day, verification_status
 
+    use_scenarios = sample and not saved_items
+    items = saved_items or []
+    symbols = (
+        [sc['code'] for sc in SCENARIOS]
+        if use_scenarios
+        else sorted({str(item['symbol']).upper() for item in items if item.get('symbol')})
+    )
+    labels = {
+        sym: SCENARIO_BY_CODE[sym]['name'] if use_scenarios else company_label(sym, short=True) for sym in symbols
+    }
     sel_company = (company or '').strip().upper()
-    if sel_company and sel_company not in symbols:
+    if not re.fullmatch(r'[A-Z0-9]{1,8}', sel_company):
         sel_company = ''
     sel_topic = ' '.join((topic or '').split())[:80]
     topic_cf = sel_topic.casefold()
-
     options = '<option value="">Tüm şirketler</option>' + ''.join(
-        f'<option value="{e(sym)}"{" selected" if sym == sel_company else ""}>{e(sym)}</option>' for sym in symbols
+        f'<option value="{e(sym)}"{" selected" if sym == sel_company else ""}>{e(sym)} · {e(labels[sym])}</option>'
+        for sym in symbols
     )
+    if sel_company and sel_company not in labels:
+        options += f'<option value="{e(sel_company)}" selected>{e(sel_company)}</option>'
     hidden_sc = f'<input type="hidden" name="senaryo" value="{e(scenario_code)}">' if scenario_code else ''
-    quick_syms = [s for s in ('SVN1', 'ENR1', 'ENR2', 'SGL1', 'BLS1', 'BLS3') if s in symbols] or symbols[:6]
-    pills = ''.join(
-        f'<a class="qbtn{" active" if sym == sel_company else ""}" '
-        f'href="{e(_research_href(senaryo=scenario_code, sirket=sym))}">{e(sym)}</a>'
-        for sym in quick_syms
-    )
-
+    archive_label = 'Hazır sentetik örnekler' if use_scenarios else 'Kayıtlı sabah listeleri'
     parts = [
-        '<div class="panel-box">',
-        '<div class="row-between"><h2>Şirket araştırması ve ilgili bildirimler</h2>',
-        (
-            '<span class="badge">Kayıtlı sabah listeleri</span>'
-            if use_saved
-            else '<span class="badge high">Hazır sentetik örnekler</span>'
-        ),
-        '</div>',
-        '<p class="muted">Şirket veya konu seçerek ilgili bildirimleri ve kaynak bağlantılarını listeleyin.</p>',
-        f'<form class="research-form" method="get" action="/">{hidden_sc}'
+        '<section class="research-section" aria-labelledby="research-search-title">',
+        '<div class="row-between"><h2 id="research-search-title">İlgili Bildirimleri Ara</h2>'
+        f'<span class="badge">{archive_label}</span></div>',
+        f'<form class="filter-form research-filter panel-box" method="get" action="/">{hidden_sc}'
         f'<label>Şirket<select name="sirket">{options}</select></label>'
         f'<label>Konu filtresi<input type="text" name="konu" maxlength="80" value="{e(sel_topic)}" '
-        'placeholder="ör. enerji, yazılım, revizyon"></label>'
-        '<button type="submit">Listele</button></form>',
-        f'<div class="quick-links">{pills}'
-        + (
-            f'<a class="qbtn" href="{e(_research_href(senaryo=scenario_code))}">Temizle</a>'
-            if (sel_company or sel_topic)
-            else ''
-        )
-        + '</div>',
+        'placeholder="Konu, tür veya para birimi"></label>'
+        '<div class="actions no-margin"><button class="primary" type="submit">Ara</button>'
+        f'<a class="btn-sec" href="{e(_research_href(senaryo=scenario_code))}">Temizle</a></div></form>',
     ]
-
-    rows = []
-    if use_saved:
-        for item in saved_items:
+    if use_scenarios:
+        matches = [
+            sc
+            for sc in SCENARIOS
+            if (not sel_company or sc['code'] == sel_company)
+            and topic_cf in ' '.join((sc['code'], sc['name'], sc['topic'], sc['status'], sc['note'])).casefold()
+        ]
+        rows = [
+            f'<li class="overview-record{" flag" if sc["data"].get("needs_review") else ""}">'
+            f'<div class="overview-company"><a href="/kart?senaryo={e(sc["code"])}">'
+            f'<span class="ticker-pill">{e(sc["code"])}</span> {e(sc["name"])}</a>'
+            f'<small class="muted">{e(sc["date"])}</small></div>'
+            f'<div class="overview-subject">{e(sc["topic"])}</div>'
+            f'<div class="overview-money"><b>{e(sc["source_amount"])}</b></div>'
+            f'<div class="overview-status"><span class="badge">{e(sc["status"])}</span></div></li>'
+            for sc in matches[:5]
+        ]
+    else:
+        matches = []
+        for item in items:
             sym = str(item.get('symbol') or '').upper()
             if sel_company and sym != sel_company:
                 continue
-            haystack = ' '.join(
-                str(x or '')
-                for x in (
-                    sym,
-                    item.get('company'),
-                    item.get('subject'),
-                    item.get('event_type'),
-                    item.get('currency'),
-                )
-            ).casefold()
-            if topic_cf and topic_cf not in haystack:
-                continue
-            rows.append(item)
-        shown = rows[:5]
-        if shown:
-            items_html = []
-            for item in shown:
-                imp = item.get('importance') or {}
-                day = item.get('_day') or str(item.get('published_at') or '')[:10]
-                nid = str(item.get('news_id') or '')
-                cls = ' flag' if imp.get('needs_review') else (' high' if imp.get('level') == 'high' else '')
-                rev = reviews.get(nid)
-                status = (
-                    '<span class="badge done">kontrol edildi</span>'
-                    if rev
-                    else (
-                        '<span class="badge flag">kontrol et</span>'
-                        if imp.get('needs_review')
-                        else (
-                            '<span class="badge high">yüksek öncelik</span>'
-                            if imp.get('level') == 'high'
-                            else '<span class="badge">kayıtlı</span>'
-                        )
-                    )
-                )
-                src_href = f'/day/{day}#s{nid}' if day and nid else '/days'
-                sc_link = (
-                    f' · <a href="/kart?senaryo={e(item["symbol"])}">Metin analizi</a>'
-                    if item.get('symbol') in SCENARIO_BY_CODE
-                    else ''
-                )
-                subj = item.get('subject') or 'Yeni iş ilişkisi'
-                items_html.append(
-                    f'<li class="rel-item{cls}"><div class="row-between">'
-                    f'<div><span class="ticker-pill">{e(item.get("symbol"))}</span> <b>{e(_fmt_saved_amount(item))}</b></div>'
-                    f'{status}</div>'
-                    f'<div class="rel-meta"><span>{e(day)}</span><span>{e(subj)}</span>'
-                    f'<a href="{e(src_href)}">Kaynak incele →</a>{sc_link}</div></li>'
-                )
-            parts.append(f'<p class="muted">{len(rows)} ilgili bildirim bulundu (ilk {len(shown)} gösteriliyor).</p>')
-            parts.append(f'<ul class="rel-list">{"".join(items_html)}</ul>')
-        else:
-            parts.append('<div class="empty-box">Seçilen şirket/konu için kayıtlı bildirim bulunamadı.</div>')
-    else:
-        for sc in SCENARIOS:
-            if sel_company and sc['code'] != sel_company:
-                continue
-            haystack = ' '.join((sc['code'], sc['name'], sc['topic'], sc['status'], sc['note'])).casefold()
-            if topic_cf and topic_cf not in haystack:
-                continue
-            rows.append(sc)
-        shown = rows[:5]
-        if shown:
-            items_html = []
-            for sc in shown:
-                flag = bool(sc['data'].get('needs_review'))
-                cls = ' flag' if flag else (' high' if sc['code'] == 'SVN1' else '')
-                badge = (
-                    f'<span class="badge {"flag" if flag else "high"}">{e(sc["status"])}</span>'
-                    if flag or sc['code'] == 'SVN1'
-                    else f'<span class="badge">{e(sc["status"])}</span>'
-                )
-                items_html.append(
-                    f'<li class="rel-item{cls}"><div class="row-between">'
-                    f'<div><span class="ticker-pill">{e(sc["code"])}</span> <b>{e(sc["source_amount"])}</b></div>'
-                    f'{badge}</div>'
-                    f'<div class="rel-meta"><span>{e(sc["date"])}</span><span>{e(sc["topic"])}</span>'
-                    f'<a href="/kart?senaryo={e(sc["code"])}">Metin analizi →</a></div></li>'
-                )
-            parts.append(
-                f'<p class="muted">{len(rows)} hazır sentetik örnek eşleşti (ilk {len(shown)} gösteriliyor).</p>'
+            values = (
+                sym,
+                item.get('company') or labels.get(sym),
+                item.get('subject'),
+                item.get('event_type'),
+                item.get('currency'),
             )
-            parts.append(f'<ul class="rel-list">{"".join(items_html)}</ul>')
-        else:
-            parts.append('<div class="empty-box">Seçilen filtreyle eşleşen hazır örnek bulunamadı.</div>')
+            if topic_cf in ' '.join(str(value or '') for value in values).casefold():
+                matches.append(item)
 
+        rows = []
+        for item in matches[:5]:
+            imp = item.get('importance') or {}
+            day = item.get('_day') or str(item.get('published_at') or '')[:10]
+            nid = str(item.get('news_id') or '')
+            sym = str(item.get('symbol') or '').upper()
+            status_code, status, tone = verification_status(item, reviews or {}) if imp else ('clean', 'Kayıtlı', '')
+            status_cls = f' status-{status_code}'
+            href = f'/day/{e(day)}#s{e(nid)}' if valid_day(day) and nid else '/days'
+            date_label = tr_day_full(day) if valid_day(day) else day
+            reasons = ' · '.join(REVIEW_TR.get(code, code) for code in imp.get('needs_review_reasons', ()))
+            reason = f'<small class="overview-reason">{e(reasons)}</small>' if reasons else ''
+            scenario_link = (
+                f'<small><a href="/kart?senaryo={e(sym)}">Hazır kart senaryosu →</a></small>'
+                if sample and sym in SCENARIO_BY_CODE
+                else ''
+            )
+            rows.append(
+                f'<li class="overview-record{status_cls}"><div class="overview-company"><a href="{href}">'
+                f'<span class="ticker-pill">{e(sym)}</span> {e(labels.get(sym))}</a>'
+                f'<small class="muted">{e(date_label)}</small></div>'
+                f'<div class="overview-subject">{e(item.get("subject") or "Yeni iş ilişkisi")}{reason}{scenario_link}</div>'
+                f'<div class="overview-money"><b>{e(_fmt_saved_amount(item, status_code))}</b></div>'
+                f'<div class="overview-status"><span class="badge {tone}">{e(status)}</span>'
+                f'<small class="muted">{e(LEVEL_BADGE_TR.get(imp.get("level")))}</small></div></li>'
+            )
+
+    parts.append(f'<p class="muted overview-counts">Eşleşen <b>{len(matches)}</b> · Gösterilen <b>{len(rows)}</b></p>')
+    parts.append(
+        disclosure_records(rows)
+        if rows
+        else '<div class="empty-box">Seçilen filtrelere uyan bildirim bulunamadı.</div>'
+    )
     parts.append(
         '<p class="note-line">Tam 12 aylık şirket geçmişi, fiyat tepkisi ve benzer bildirimler için '
-        '<a href="/form?type=brief">Rehberli şirket özetini</a> kullanabilirsiniz.</p></div>'
+        '<a href="/form?type=brief">Rehberli şirket özetini</a> kullanabilirsiniz.</p></section>'
     )
     return ''.join(parts)
 
 
-def render_body(history, *, scenario=None, company=None, topic='', saved_items=None, reviews=None):
+def render_body(history, *, scenario=None, company=None, topic='', saved_items=None, reviews=None, sample=False):
     saved_items = saved_items or []
     active_scenario = SCENARIO_BY_CODE.get(scenario) if isinstance(scenario, str) else scenario
     saved_link = None
-    if active_scenario and saved_items:
+    if sample and active_scenario and saved_items:
         match = next(
             (
                 item
@@ -935,42 +882,37 @@ def render_body(history, *, scenario=None, company=None, topic='', saved_items=N
         if match and match.get('_day') and match.get('news_id'):
             saved_link = f'/day/{match["_day"]}#s{match["news_id"]}'
 
+    active_code = active_scenario['code'] if active_scenario else None
     preset_links = ''.join(
-        f'<a class="qbtn{" active" if active_scenario and active_scenario["code"] == code else ""}" '
+        f'<a class="qbtn{" active" if active_code == code else ""}" '
         f'href="{e(_research_href(senaryo=code, sirket=company, konu=topic))}">'
-        f'{e(SCENARIO_BY_CODE[code]["preset_label"])} · {e(SCENARIO_BY_CODE[code]["question"])}</a>'
+        f'{e(code)} · {e(SCENARIO_BY_CODE[code]["preset_label"])}</a>'
         for code in RESEARCH_PRESETS
     )
+    scenarios = (
+        '<section class="research-section">'
+        f'<details class="panel-box research-presets scenario-menu"{" open" if sample or active_scenario else ""}>'
+        f'<summary>Hazır sentetik araştırma senaryoları ({len(RESEARCH_PRESETS)})</summary>'
+        f'<div class="quick-links">{preset_links}'
+        '<a class="qbtn" href="/kart?senaryo=SGL1">Sentetik kart örneği →</a></div></details>'
+    )
+    if active_scenario:
+        close = e(_research_href(sirket=company, konu=topic))
+        scenarios += render_scenario_answer(active_scenario, saved_link=saved_link)
+        scenarios += f'<div class="actions"><a class="btn-sec" href="{close}">Senaryoyu kapat</a></div>'
+    scenarios += '</section>'
 
     out = [
-        NAV,
-        '<section class="chat-intro"><div class="eyebrow">Akıllı araştırma · kaynak odaklı finansal bilgi</div>',
-        '<h1>Araştırma asistanı</h1>',
-        '<p>Şirketlerin yeni iş ilişkilerini, sözleşme tutarlarını ve ilgili KAP bildirimlerini inceleyin. '
-        'Hazır senaryolar modelsiz açılır; serbest sorular yerel asistanla çalıştırılır.</p>',
-        '<div class="intro-actions">'
-        '<a class="action" href="/genel">Finansal genel bakış →</a>'
-        '<a class="btn-sec" href="/kart?senaryo=SVN1">Metin analizi →</a>'
-        '<a class="btn-sec" href="/form">Rehberli sorgu →</a>'
-        '<a class="btn-sec" href="/themes">Haftalık temalar →</a></div></section>',
-        '<div class="r-grid">',
-        '<div class="panel-box feature">',
-        '<div class="row-between"><h2>Hazır araştırma senaryoları</h2>'
-        '<span class="badge high">Önceden kaydedilmiş sentetik yanıtlar</span></div>',
-        '<p class="muted">Bir örnek soru seçerek kaynak kanıtını, bildirimin yolculuğunu ve doğrulama profilini '
-        'canlı model çağrısı olmadan inceleyin.</p>',
-        f'<div class="quick-links">{preset_links}</div>',
+        '<p class="overview-disclaimer">Kayıtlı bildirim araması ve yerel Ollama</p><h1>Akıllı Araştırma</h1>',
     ]
-
-    if active_scenario:
-        out.append(render_scenario_answer(active_scenario, saved_link=saved_link))
-    else:
-        out.append(
-            '<div class="empty-box">Yukarıdaki örnek sorulardan birini seçin; eşleşen hazır senaryo, '
-            'bildirimin yolculuğu ve doğrulama profili burada açılır.</div>'
-        )
-
-    out.append('<div class="live-sep"><h2>Canlı araştırma asistanı (yerel Ollama)</h2>')
+    if sample:
+        out.append(scenarios)
+    out.append(
+        '<section class="research-section" aria-labelledby="live-research-title">'
+        '<div class="row-between"><h2 id="live-research-title">Canlı araştırma asistanı</h2>'
+        '<span class="badge">Yerel Ollama</span></div>'
+        '<div class="panel-box">'
+    )
     for i, r in enumerate(history):
         anchor = ' id="son"' if i == len(history) - 1 else ''
         out.append(f'<div class="msg q"{anchor}>{e(r["q"])}</div>')
@@ -986,46 +928,37 @@ def render_body(history, *, scenario=None, company=None, topic='', saved_items=N
         '<form class="ask" method="post" action="/chat">'
         f'<textarea name="q" rows="2" maxlength="{MAX_QUESTION}" required '
         'aria-label="Sorunuz" placeholder="Sorunuzu yazın, ör. Bugün neye bakmalıyım?"></textarea>'
-        '<button>Sor</button> <span class="muted">Canlı sorgu yerel Ollama gerektirir; ilk arama modelleri yüklediği için daha uzun sürer.</span>'
+        '<button class="primary">Sor</button> <span class="muted">Canlı sorgu yerel Ollama gerektirir; ilk arama modelleri yüklediği için daha uzun sürer.</span>'
         '</form>'
     )
-    out.append(f'<p class="muted">{e(HINT)}</p>')
     if not history:
-        out.append('<p class="muted">Örnek sorular (yerel model):</p>')
+        out.append('<details class="kart-checks"><summary>Örnek sorular (yerel model)</summary>')
+    out.append(f'<p class="muted">{e(HINT)}</p><div class="quick-links">')
     out += [
         f'<form class="ex" method="post" action="/chat"><input type="hidden" name="q" value="{e(q)}">'
-        f'<button>{e(q)}</button></form>'
+        f'<button class="qbtn">{e(q)}</button></form>'
         for q in EXAMPLES
     ]
     if history:
-        out.append('<form class="ex" method="post" action="/chat/clear"><button>Sohbeti temizle</button></form>')
-    out.append('</div></div>')  # end .live-sep and left .panel-box
-
-    out.append('<div class="r-side">')
-    out.append(
-        render_company_research(
-            company, topic, saved_items, reviews, scenario_code=active_scenario['code'] if active_scenario else None
+        out.append(
+            '<form class="ex" method="post" action="/chat/clear"><button class="btn-sec">Sohbeti temizle</button></form>'
         )
-    )
-    out.append(
-        '<div class="panel-box"><h2>Doğru kaynağa erişim</h2>'
-        '<div class="muted">20 soru · Hit@k · ilk arama ve yeniden sıralama</div>'
-        f'{render_hit_chart()}</div>'
-    )
-    out.append('</div></div>')  # end .r-side and .r-grid
+    out.append('</div>')
+    if not history:
+        out.append('</details>')
+    out.append('</div></section>')
 
+    out.append(render_company_research(company, topic, saved_items, reviews, scenario_code=active_code, sample=sample))
+    if not sample:
+        out.append(scenarios)
+    kart_href = '/kart?senaryo=SVN1' if sample else '/kart'
     out.append(
-        '<section class="r-tools">'
-        '<div class="panel-box"><div class="eyebrow">01 · Rehberli sorgu</div><h3>Kod kontrollü form</h3>'
-        '<p class="muted">Şirket, tarih ve soru türüyle yanlış yönlendirme olmadan sorgulayın.</p>'
-        '<a class="btn-sec" href="/form">Rehberli sorguyu aç →</a></div>'
-        '<div class="panel-box"><div class="eyebrow">02 · Metin analizi</div><h3>Kaynak ve alanlar yan yana</h3>'
-        '<p class="muted">Sentetik örnekleri inceleyin veya kendi KAP metninizi yerel modelle test edin.</p>'
-        '<a class="btn-sec" href="/kart?senaryo=SGL1">Metin analizine git →</a></div>'
-        '<div class="panel-box"><div class="eyebrow">03 · Haftalık temalar</div><h3>Sektör ve hafta özeti</h3>'
-        '<p class="muted">Bildirimlerin haftalık konu dağılımını ve sektör kümelerini inceleyin.</p>'
-        '<a class="btn-sec" href="/themes">Haftalık temalar →</a></div>'
-        '</section>'
+        '<section class="panel-box"><h2 class="no-top-margin">Doğru kaynağa erişim</h2>'
+        '<div class="muted">20 soru · Hit@k · ilk arama ve yeniden sıralama</div>'
+        f'{render_hit_chart()}'
+        '<div class="actions"><a class="btn-sec" href="/genel">Finansal genel bakış →</a>'
+        f'<a class="btn-sec" href="{kart_href}">Metin analizi →</a>'
+        '<a class="btn-sec" href="/form">Rehberli sorgu →</a>'
+        '<a class="btn-sec" href="/themes">Haftalık temalar →</a></div></section>'
     )
-    out.append('<p class="muted">Kaynak: KAP bildirimleri ve Matriks verisi. Karar öncesi KAP metnini okuyun.</p>')
     return ''.join(out)

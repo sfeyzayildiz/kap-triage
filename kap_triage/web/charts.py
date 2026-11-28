@@ -9,6 +9,7 @@ Usage:
 """
 
 from datetime import datetime, timedelta
+from html import escape as e
 
 from kap_triage.analysis.prices import INDEX, SPLIT_JUMP, load_closes, reaction_day
 from kap_triage.settings import settings
@@ -47,6 +48,20 @@ def window(stock, mark_day, before=BEFORE, after=AFTER):
     return stock[lo : i + after + 1], i - lo, base
 
 
+def index_segments(stock, idx):
+    """Return contiguous index points on the stock calendar."""
+    segments, cur = [], []
+    for i, (d, _) in enumerate(stock):
+        if d in idx:
+            cur.append((i, idx[d]))
+        elif cur:
+            segments.append(cur)
+            cur = []
+    if cur:
+        segments.append(cur)
+    return segments
+
+
 def svg(stock, index, mark_i=None):
     """Two rebased series on the stock's trading days; mark_i = position of the reaction day."""
     if len(stock) < 3:
@@ -61,15 +76,7 @@ def svg(stock, index, mark_i=None):
     y = lambda v: PAD + (hi - v) * (H - 2 * PAD) / (hi - lo)
     pts = lambda series: ' '.join(f'{x(i):.1f},{y(v):.1f}' for i, v in series)
     s_line = pts(list(enumerate(v for _, v in stock)))
-    segments, cur = [], []
-    for i, (d, _) in enumerate(stock):
-        if d in idx:
-            cur.append((i, idx[d]))
-        elif cur:
-            segments.append(cur)
-            cur = []
-    if cur:
-        segments.append(cur)
+    segments = index_segments(stock, idx)
     parts = [
         f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Hisse ve XU100, bildirim öncesine göre">',
         f'<line x1="{PAD}" x2="{W - PAD}" y1="{y(100):.1f}" y2="{y(100):.1f}" style="stroke:var(--line);stroke-width:1"/>',
@@ -82,12 +89,16 @@ def svg(stock, index, mark_i=None):
     for seg in segments:
         if len(seg) >= 2:
             parts.append(
-                f'<polyline points="{pts(seg)}" style="fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 3"/>'
+                f'<polyline points="{pts(seg)}" style="fill:none;stroke:var(--price-index,var(--muted));stroke-width:1.5;stroke-dasharray:5 3"/>'
             )
         else:
             i, v = seg[0]
-            parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="2.2" style="fill:var(--muted)"/>')
-    parts.append(f'<polyline points="{s_line}" style="fill:none;stroke:var(--accent);stroke-width:2.2"/>')
+            parts.append(
+                f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="2.2" style="fill:var(--price-index,var(--muted))"/>'
+            )
+    parts.append(
+        f'<polyline points="{s_line}" style="fill:none;stroke:var(--price-stock,var(--accent));stroke-width:2.2"/>'
+    )
     parts.append('</svg>')
     return ''.join(parts)
 
@@ -126,22 +137,13 @@ def overview_series(stock, index, published_at):
     common_days = [d for d, _ in pts if d in idx_rebased]
     if len(common_days) < 3:
         return {'status': 'insufficient_common', 'reaction_day': r, 'base_day': base_day}
-    segments, cur = [], []
-    for i, (d, _) in enumerate(pts):
-        if d in idx_rebased:
-            cur.append((i, idx_rebased[d]))
-        elif cur:
-            segments.append(cur)
-            cur = []
-    if cur:
-        segments.append(cur)
     last_common = common_days[-1]
     return {
         'status': 'ok',
         'pts': pts,
         'stock': s,
         'index_map': idx_rebased,
-        'index_segments': segments,
+        'index_segments': index_segments(s, idx_rebased),
         'mark_i': mark_i,
         'reaction_day': r,
         'base_day': base_day,
@@ -152,10 +154,17 @@ def overview_series(stock, index, published_at):
     }
 
 
+def chart_brief(symbol, stock_return, index_return, base_day):
+    return (
+        '<div class="chart-brief">'
+        f'<span><span class="chart-key" aria-hidden="true"></span><b>{e(symbol)}</b> {tr_pct(stock_return)}</span>'
+        f'<span><span class="chart-key index" aria-hidden="true"></span><b>XU100</b> {tr_pct(index_return)}</span>'
+        f'<span><b>Ortak baz:</b> <span class="nowrap">{e(_full_date(base_day))} = 100</span></span></div>'
+    )
+
+
 def overview_chart_html(con, symbol, published_at):
     """Labeled stock vs XU100 figure + accessible value table for /genel, or (empty, status message)."""
-    from html import escape as e
-
     start, end = published_at.date() - timedelta(days=40), published_at.date() + timedelta(days=40)
     series = load_closes(con, start, end, [symbol])
     data = overview_series(series.get(symbol, []), series.get(INDEX, []), published_at)
@@ -171,7 +180,7 @@ def overview_chart_html(con, symbol, published_at):
     if st == 'insufficient_common':
         return '', 'Hisse ve XU100 için yeterli ortak işlem günü bulunamadı.'
 
-    svg_html = overview_svg(symbol, data)
+    svg_html = overview_svg(symbol, data, label_outside=True)
     idx_map = data['index_map']
     rows = []
     for d, sv in data['stock']:
@@ -179,18 +188,21 @@ def overview_chart_html(con, symbol, published_at):
         sv_s = f'{sv:.1f}'.replace('.', ',')
         iv_s = f'{iv:.1f}'.replace('.', ',') if iv is not None else '—'
         diff_s = f'{sv - iv:+.1f}'.replace('.', ',') if iv is not None else '—'
-        rows.append(f'<tr><td>{e(str(d))}</td><td class="n">{sv_s}</td><td class="n">{iv_s}</td><td class="n">{diff_s}</td></tr>')
+        rows.append(
+            f'<tr><td>{e(str(d))}</td><td class="n">{sv_s}</td><td class="n">{iv_s}</td><td class="n">{diff_s}</td></tr>'
+        )
     split_note = (
         '<p class="split-warn"><b>Uyarı:</b> Kapanışlarda olası bölünme veya bedelsiz kaynaklı yüksek sıçrama var; '
         'grafiği yorumlarken dikkat edin.</p>'
         if data['split_jump']
         else ''
     )
+    base_day, last_common = data['base_day'], data['last_common']
+    date_label = _short_date if base_day.year == last_common.year else _full_date
+    period = f'{date_label(base_day)}–{date_label(last_common)} kapanış değişimi'
+    brief = chart_brief(symbol, data['stock_ret'], data['index_ret'], base_day)
     cap = (
-        f'<span class="k s">━</span> <b>{e(symbol)}</b> {tr_pct(data["stock_ret"])} · '
-        f'<span class="k i">┅</span> <b>XU100</b> {tr_pct(data["index_ret"])} '
-        f'(son ortak işlem günü: {e(_full_date(data["last_common"]))}; '
-        f'taban: {e(_full_date(data["base_day"]))} = 100; tepki günü: {e(_full_date(data["reaction_day"]))}). '
+        f'{e(period)} · Son ortak gün: {e(_full_date(last_common))}. '
         'Kapanış hareketi ile bildirim arasında nedensellik iddiası değildir.'
     )
     tbl = (
@@ -199,7 +211,11 @@ def overview_chart_html(con, symbol, published_at):
         f'<th class="n">{e(symbol)} (100 tabanlı)</th><th class="n">XU100 (100 tabanlı)</th>'
         f'<th class="n">Fark (puan)</th></tr>{"".join(rows)}</table></div></details>'
     )
-    return f'<figure class="chart price-panel">{svg_html}<figcaption class="muted">{cap}</figcaption>{split_note}{tbl}</figure>', ''
+    return (
+        f'{brief}<figure class="chart">{svg_html}'
+        f'<figcaption class="muted">{cap}</figcaption>{split_note}{tbl}</figure>',
+        '',
+    )
 
 
 def overview_chart_for_item(item, db=None):
@@ -226,8 +242,6 @@ def overview_chart_for_item(item, db=None):
 
 def chart_html(con, symbol, published_at=None, marks=()):
     """Figure around a disclosure (published_at) or over the last RECENT trading days (with marks)."""
-    from html import escape as e
-
     if published_at is not None:
         start, end = published_at.date() - timedelta(days=40), published_at.date() + timedelta(days=40)
     else:
@@ -269,7 +283,7 @@ def chart_html(con, symbol, published_at=None, marks=()):
                 f'<figure class="chart"><figcaption class="muted">{e(symbol)} ile XU100 karşılaştırması yapılamadı: '
                 f'başlangıç seansı ({e(str(index_days[r_idx - 1]))}) verisi eksik.</figcaption></figure>'
             )
-        cap = f'bildirimden önceki kapanış = 100 · turuncu çizgi: tepki günü {r}'
+        cap = f'Kesik dikey çizgi · tepki günü {r}'
     else:
         pts, mark_i = stock[-RECENT:], None
         base_day, base = pts[0]
@@ -292,16 +306,33 @@ def chart_html(con, symbol, published_at=None, marks=()):
         )
     last_common = common_days[-1]
     if len(common_days) < len(pts):
-        cap += f' · eksik XU100 seansı var, ortak bitiş {last_common}'
-    out = svg(s, ix, mark_i)
+        cap += ' · eksik XU100 seansı var'
+    cap += f' · Son ortak gün: {_full_date(last_common)}'
+    if mark_i is not None:
+        out = overview_svg(
+            symbol,
+            {
+                'stock': s,
+                'index_map': ix_map,
+                'mark_i': mark_i,
+                'reaction_day': r,
+                'index_segments': index_segments(s, ix_map),
+            },
+            label_outside=True,
+        )
+        width, height, left, right, bottom = OW, OH + 10, OPAD_L, OPAD_R, OPAD_B
+    else:
+        out = svg(s, ix)
+        width, height, left, right, bottom = W, H, PAD, PAD, PAD
     if marks:
         days = [d for d, _ in pts]
         xs = [days.index(d) for d in marks if d in days]
-        if xs:  # small ticks for the company's disclosures in the window
+        if xs:
             ticks = ''.join(
-                f'<line x1="{PAD + i * (W - 2 * PAD) / (len(days) - 1):.1f}" x2="{PAD + i * (W - 2 * PAD) / (len(days) - 1):.1f}" '
-                f'y1="{H - PAD}" y2="{H - 2}" style="stroke:var(--amber);stroke-width:2"/>'
+                f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{height - bottom}" y2="{height - bottom + 8}" '
+                'style="stroke:var(--amber);stroke-width:2"/>'
                 for i in xs
+                for x in [left + i * (width - left - right) / (len(days) - 1)]
             )
             out = out.replace('</svg>', ticks + '</svg>')
             cap += ' · turuncu çentik: yeni iş ilişkisi bildirimi'
@@ -310,10 +341,11 @@ def chart_html(con, symbol, published_at=None, marks=()):
         if big_jump(pts)
         else ''
     )
+    brief = chart_brief(symbol, s_map[last_common] - 100, ix_map[last_common] - 100, base_day)
+    title = f'Fiyat tepkisi · {symbol} ve XU100' if published_at else f'Son kapanışlar · {symbol} ve XU100'
     return (
-        f'<figure class="chart">{out}<figcaption class="muted">'
-        f'<span class="k s">━</span> {e(symbol)} {tr_pct(s_map[last_common] - 100)} · <span class="k i">┅</span> XU100 '
-        f'{tr_pct(ix_map[last_common] - 100)} ({e(cap)}).{e(warn)}</figcaption></figure>'
+        f'<div class="overview-chart"><h3>{e(title)}</h3>{brief}<figure class="chart">{out}'
+        f'<figcaption class="muted">{e(cap)}.{e(warn)}</figcaption></figure></div>'
     )
 
 

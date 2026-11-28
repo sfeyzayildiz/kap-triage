@@ -58,12 +58,12 @@ def send(request, code, body, ctype=HTML, location=None, cookie=None):
     return Response(body.encode('utf-8'), status_code=code, headers=headers)
 
 
-def page(request, code, title, html):
-    return send(request, code, panel.page(title, html))
+def page(request, code, title, html, css=''):
+    return send(request, code, panel.page(title, html, css, current_path=request.url.path))
 
 
-def kart_page(request, code, body):
-    return send(request, code, panel.page('KAP kartı', body, kart.CSS))
+def kart_page(request, code, *args, **kwargs):
+    return page(request, code, 'Bildirim Kartı', kart.render_body(*args, sample=panel.SAMPLE, **kwargs), kart.CSS)
 
 
 def as_json(request, code, data):
@@ -123,7 +123,7 @@ async def local_only(request, call_next):
 async def bad_body(request, exc):
     msg = 'Geçersiz istek.' if exc.code == 400 else 'İstek çok büyük.'
     if request.url.path == '/kart':
-        return kart_page(request, exc.code, kart.render_body(card=f'<p class="flag">{msg}</p>'))
+        return kart_page(request, exc.code, card=f'<p class="review-callout">{msg}</p>')
     return page(request, exc.code, 'Hata', f'<p>{msg}</p>')
 
 
@@ -163,6 +163,7 @@ def home(request: Request):
             topic=topic,
             saved_items=saved_research_items(),
             reviews=panel.load_reviews(),
+            sample=panel.SAMPLE,
         ),
     )
 
@@ -175,7 +176,7 @@ def days(request: Request):
 @app.get('/genel')
 @app.get('/kontroller')
 def overview(request: Request):
-    # saved lists + review log only by default; optional ?fiyat= opens one read-only chart outside the night window
+    # Optional evidence and price reads use the same nightly window guard.
     reviews = panel.load_reviews()
     rows = panel.review_rows(reviews)
     rstats = panel.reason_stats(reviews)
@@ -185,14 +186,21 @@ def overview(request: Request):
     all_days = panel.available_days()
     params = panel.parse_overview_params(request.url.query, valid_days=set(all_days))
     selected_day = params.get('gun') or (all_days[0] if all_days else None)
-    day_items = (panel.load_day(selected_day) or []) if selected_day else []
+    items_by_day = {day: panel.load_day(day) or [] for day in all_days}
+    day_items = items_by_day.get(selected_day, [])
+    symbols = {item['symbol'] for items in items_by_day.values() for item in items}
     filtered_items = panel.filter_overview_items(day_items, reviews, params, watch=None if broken else watch)
+    in_window = chat.in_collection_window(datetime.now())
+    priority = panel.overview_priority(filtered_items, reviews)
+    priority_source = None
+    if priority is not None and not in_window:
+        priority_source = panel.sources_for_items([priority]).get(priority['news_id'])
     price_item = None
     price_html, price_note = '', ''
     if params.get('fiyat'):
         price_item = next((i for i in filtered_items if i['news_id'] == params['fiyat']), None)
         if price_item is not None:
-            if chat.in_collection_window(datetime.now()):
+            if in_window:
                 price_note = panel.WINDOW_MSG
             else:
                 from kap_triage.web.charts import overview_chart_for_item
@@ -202,7 +210,7 @@ def overview(request: Request):
         request,
         200,
         panel.render_overview(
-            panel.all_day_stats(all_days, reviews),
+            panel.all_day_stats(all_days, reviews, load=items_by_day.get),
             day_items,
             reviews,
             rows,
@@ -215,6 +223,8 @@ def overview(request: Request):
             price_item=price_item,
             price_html=price_html,
             price_note=price_note,
+            priority_source=priority_source,
+            company_symbols=symbols,
         ),
     )
 
@@ -229,6 +239,7 @@ def day_page(request: Request, day: str):
     query = request.url.query
     only = (parse_qs(query).get(panel.FILTER_PARAM) or [''])[0] == '1'
     watch, broken = watchlist.load()
+    documents = panel.disclosure_texts([item['news_id'] for item in items])
     return send(
         request,
         200,
@@ -239,11 +250,12 @@ def day_page(request: Request, day: str):
             panel.DESKS,
             panel.load_reviews(),
             charts_for_items(items),
-            panel.sources_for_items(items),
+            panel.sources_for_items(items, documents=documents),
             watch=watch,
             only_watched=only,
             query=query,
             watch_broken=broken,
+            documents=documents,
         ),
     )
 
@@ -275,7 +287,7 @@ def system_page(request: Request):
         window_guard=chat.WINDOW_GUARD,
         in_window=chat.in_collection_window(datetime.now()),
     )
-    return send(request, 200, panel.page('Veri Yönetimi ve Sistem Doğrulaması', body, system.CSS))
+    return page(request, 200, 'Veri Yönetimi ve Sistem Doğrulaması', body, system.CSS)
 
 
 @app.get('/form')
@@ -316,7 +328,7 @@ def kart_form(request: Request):
     qs = parse_qs(request.url.query)
     ornek = (qs.get('ornek') or [''])[0]
     if ornek:
-        return kart_page(request, 200, kart.render_body(kart.example_text(ornek)))
+        return kart_page(request, 200, kart.example_text(ornek))
     raw_sc = (qs.get('senaryo') or [''])[0].strip().upper()
     sc = chat.SCENARIO_BY_CODE.get(raw_sc)
     if sc:
@@ -327,9 +339,12 @@ def kart_form(request: Request):
         return kart_page(
             request,
             200,
-            kart.render_body(sc['text'], '', kart.render_scenario_card_html(sc), scenario=sc, journey=journey),
+            sc['text'],
+            card=kart.render_scenario_card_html(sc),
+            scenario=sc,
+            journey=journey,
         )
-    return kart_page(request, 200, kart.render_body())
+    return kart_page(request, 200)
 
 
 @app.get('/onay')
@@ -441,12 +456,10 @@ async def kart_card(request: Request):
         return kart_page(
             request,
             200,
-            kart.render_body(
-                text[: kart.MAX_CHARS],
-                link,
-                '<p class="flag">Metin boş ya da 30.000 karakterden uzun.</p>',
-                scenario=raw_sc if raw_sc in chat.SCENARIO_BY_CODE else None,
-            ),
+            text[: kart.MAX_CHARS],
+            link,
+            '<p class="review-callout">Metin boş ya da 30.000 karakterden uzun.</p>',
+            scenario=raw_sc if raw_sc in chat.SCENARIO_BY_CODE else None,
         )
     if mode == 'scenario':
         matched = chat.match_scenario_text(text)
@@ -458,19 +471,13 @@ async def kart_card(request: Request):
             return kart_page(
                 request,
                 200,
-                kart.render_body(
-                    text, link, kart.render_scenario_card_html(matched), scenario=matched, journey=journey
-                ),
-            )
-        return kart_page(
-            request,
-            200,
-            kart.render_body(
                 text,
                 link,
-                kart.render_unmatched_notice(selected_code=raw_sc),
-            ),
-        )
+                kart.render_scenario_card_html(matched),
+                scenario=matched,
+                journey=journey,
+            )
+        return kart_page(request, 200, text, link, kart.render_unmatched_notice(selected_code=raw_sc))
     card = await run_in_threadpool(kart.analyze, text)
     sentence = None
     if kart.RUN_ERROR not in (card.get('needs_review_reasons') or []):
@@ -482,7 +489,10 @@ async def kart_card(request: Request):
     return kart_page(
         request,
         200,
-        kart.render_body(text, link, kart.render_card_html(card, text, kart.safe_link(link)), journey=journey),
+        text,
+        link,
+        kart.render_card_html(card, text, kart.safe_link(link)),
+        journey=journey,
     )
 
 

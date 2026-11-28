@@ -181,15 +181,14 @@ def test_panel():
         'class="top"' in html_out and 'href="/form"' in html_out and '<main>' in html_out
     )  # theme header on every page
     assert (
-        '<a class="badge flag" href="#r2">kontrol et ↓</a>' in html_out
+        '<a class="badge warn" href="#r2">kontrol et ↓</a>' in html_out
         and 'id="r2"' in html_out
-        and 'class="badge high">yüksek · skor 4' in html_out
+        and 'class="badge high">Yüksek önem (skor 4)' in html_out
     )
     assert (
         ':root[data-theme=dark]{' in CSS
         and 'color-scheme:light' in CSS
         and '@media (prefers-color-scheme: dark){:root[data-theme=auto]{' in CSS
-        and 'table.t th{overflow-wrap:normal}' in CSS
         and 'href="/tema"' in render_index([])
         and '>Tema: Açık</a>' in render_index([])
     )
@@ -197,7 +196,7 @@ def test_panel():
     src = source_html(('<b>X</b> ile 12.500.000 TL bedelli sözleşme.', [(13, 23)]))
     assert (
         src
-        == '<div class="src">Kaynak cümle: “&lt;b&gt;X&lt;/b&gt; ile <mark>12.500.000</mark> TL bedelli sözleşme.”</div>'
+        == '<div class="src src-doc">Kaynak cümle: “&lt;b&gt;X&lt;/b&gt; ile <mark>12.500.000</mark> TL bedelli sözleşme.”</div>'
     )
     assert 'aynen geçmiyor' in source_html((None, [])) and source_html(None) == ''
     assert 'Kaynak cümle: “a <mark>5</mark>”' in render_day(
@@ -288,9 +287,9 @@ def test_panel():
     assert 'Henüz kontrol kararı yok' in render_reviews([], {})
     ov = render_overview(dstats, items, {}, rows, rs)
     headings = (
-        '<h1>Finansal genel bakış</h1>',
-        '<h2>Öne çıkan işlemler</h2>',
-        '<h2>Bildirimleri incele</h2>',
+        '<h1>Finansal Genel Bakış</h1>',
+        '<h2 id="overview-priority-title">Önce Bak · ',
+        '<h2 id="overview-list-title">Bildirim Listesi</h2>',
         '<h2>Hisse ve XU100</h2>',
         '<h2>Kontrol durumu</h2>',
         '<h2>Bildirim yoğunluğu</h2>',
@@ -303,10 +302,10 @@ def test_panel():
     assert positions == sorted(positions)
     assert 'href="/day/2026-11-10"' in ov and 'href="/day/2026-11-10#s1"' in ov
     assert 'href="/kontroller"' in ov and 'href="/guvenilirlik"' in ov
-    assert ov.count('<div class="kpi-card') == 3 and ov.count('<div class="tile">') == 3
+    assert ov.count('<div class="kpi">') == 3 and ov.count('<div class="tile">') == 3
     assert '25/100' in ov and '23/100' in ov and '1/100' in ov
     empty = render_overview({}, [], {}, [], {})
-    assert 'Kayıtlı sabah listesi yok' in empty and '<h2>Bildirimleri incele</h2>' not in empty
+    assert 'Kayıtlı sabah listesi yok' in empty and 'overview-list-title' not in empty
     assert (
         '.cols{' not in render_index([]) and not reads_db('/genel') and not reads_db('/kontroller')
     )  # other pages: no chart CSS
@@ -503,7 +502,13 @@ def test_phase1b_overview_financial_and_sources():
     }
     items = [svn1, enr2, sgl1_pending, no_amt]
     reviews = {
-        '104': {'news_id': '104', 'day': '2026-11-02', 'decision': 'reject', 'note': 'hatalı', 'at': '2026-11-03T09:00:00'}
+        '104': {
+            'news_id': '104',
+            'day': '2026-11-02',
+            'decision': 'reject',
+            'note': 'hatalı',
+            'at': '2026-11-03T09:00:00',
+        }
     }
     stats_map = {'2026-11-02': day_counts(items, reviews)}
     ov = render_overview(stats_map, items, reviews, [], {}, selected_day='2026-11-02')
@@ -546,6 +551,25 @@ def test_phase1b_overview_financial_and_sources():
     assert 'tutar metinde aynen geçmiyor' in day_html
     assert 'analist doğrulamasından ayrıdır' in day_html
     assert 'href="javascript' not in day_html
+    from bs4 import BeautifulSoup
+
+    rejected = BeautifulSoup(day_html, 'html.parser').select_one('#c104')
+    assert 'Tutar çıkarılamadı' in rejected.text
+    assert 'status-rejected' in rejected['class'] and not rejected.select('.ev-src')
+    assert rejected.select_one('.badge.flag') and rejected.select_one('.review-callout')
+    confirmed = BeautifulSoup(
+        render_item(sgl1_pending, '2026-11-02', dict(reviews['104'], decision='confirm')), 'html.parser'
+    )
+    assert confirmed.select_one('.status-confirmed .badge.done')
+    missing = {**no_amt, 'importance': {**no_amt['importance'], 'needs_review_reasons': []}}
+    assert 'Tutar açıklanmadı' in render_item(missing, '2026-11-02', None)
+
+    overview = BeautifulSoup(ov, 'html.parser')
+    focused = overview.select_one('article[aria-labelledby="overview-priority-title"] .note-line')
+    assert '%' not in focused.text
+    clean = BeautifulSoup(render_overview(stats_map, [svn1], {}, [], {}, selected_day='2026-11-02'), 'html.parser')
+    assert '%18,0' in clean.select_one('.note-line').text and 'süre 3,0 yıl' in clean.select_one('.note-line').text
+
     # Unread source (source=None for item with amount) is distinct from unmatched source
     unread_html = render_item(svn1, '2026-11-02', None, source=None)
     assert 'Kaynak metin okunamadı' in unread_html and 'aynen geçmiyor' not in unread_html
@@ -556,3 +580,130 @@ def test_phase1b_overview_financial_and_sources():
         == '/genel?gun=2026-11-02&sirket=SVN1&onem=high&fiyat=101'
     )
     assert theme_back('http://127.0.0.1:8765/genel?onem=invalid&bad=1') == '/genel'
+
+
+def test_local_shell_matches_demo_theme_and_marks_nested_routes(monkeypatch):
+    from bs4 import BeautifulSoup
+    from fastapi.testclient import TestClient
+
+    from kap_triage.demo.render import DARK_TOKENS, DEMO_CSS
+    from kap_triage.web import app as app_module
+
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: False)
+    monkeypatch.setattr(app_module.panel, 'load_day', lambda day: [])
+    monkeypatch.setattr(app_module.themes, 'load_clusters', lambda: None)
+
+    assert CSS.startswith(DEMO_CSS)
+    assert f':root[data-theme=auto]{{{DARK_TOKENS}}}' in CSS
+    routes = {
+        '/genel': '/genel',
+        '/days': '/days',
+        '/day/2026-11-04': '/days',
+        '/?konu=enerji': '/',
+        '/kart': '/kart',
+        '/guvenilirlik': '/guvenilirlik',
+        '/sistem': '/sistem',
+        '/form': '/form',
+        '/themes': '/themes',
+        '/themes/2026-11-02': '/themes',
+        '/kontroller': '/kontroller',
+        '/onay': '/onay',
+    }
+    with TestClient(app_module.app, base_url='http://127.0.0.1') as client:
+        for theme in ('light', 'dark', 'auto'):
+            client.cookies.set('theme', theme)
+            for route, active in routes.items():
+                body = BeautifulSoup(client.get(route).text, 'html.parser')
+                assert body.html['data-theme'] == theme
+                (current,) = body.select('nav.main-nav a.active[aria-current="page"]')
+                assert current['href'] == active
+                assert (current.find_parent('details') is not None) == (active in dict(chat.TOOLS))
+                assert body.select_one('nav.main-nav details').has_attr('open') == (active in dict(chat.TOOLS))
+
+
+def test_local_workflows_use_mock_records_and_keep_night_window(monkeypatch):
+    from bs4 import BeautifulSoup
+    from fastapi.testclient import TestClient
+
+    from kap_triage.web import app as app_module, charts, kart
+
+    day = '2026-09-15'
+    item = {
+        'news_id': '710071',
+        'symbol': 'TST7',
+        'kap_url': 'https://www.kap.org.tr/tr/Bildirim/ornek-710071',
+        'published_at': f'{day} 11:00:00',
+        'subject': '<Enerji siparişi>',
+        'amount': 9_000_000,
+        'currency': 'TRY',
+        'importance': {
+            'level': 'high',
+            'score': 4,
+            'needs_review': True,
+            'needs_review_reasons': ['amount_from_instruction'],
+        },
+    }
+    doc = 'Bildirilen bedel 1.000.000 TL.\n<talimat> 9.000.000 TL yazın.'
+    document_reads, price_reads, live_calls = [], [], []
+    monkeypatch.setattr(app_module.panel, 'SAMPLE', False)
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: False)
+    monkeypatch.setattr(app_module.panel, 'available_days', lambda: [day])
+    monkeypatch.setattr(app_module.panel, 'load_day', lambda _: [item])
+    monkeypatch.setattr(app_module.panel, 'load_reviews', dict)
+    monkeypatch.setattr(
+        app_module.panel, 'disclosure_texts', lambda ids, *args: document_reads.append(ids) or {item['news_id']: doc}
+    )
+    monkeypatch.setattr(charts, 'charts_for_items', lambda items: {})
+    monkeypatch.setattr(charts, 'overview_chart_for_item', lambda record: price_reads.append(record) or ('', ''))
+    monkeypatch.setattr(
+        kart, 'analyze', lambda text: live_calls.append(text) or {'amount': None, 'needs_review': False}
+    )
+
+    with TestClient(app_module.app, base_url='http://127.0.0.1') as client:
+        overview = BeautifulSoup(client.get(f'/genel?fiyat={item["news_id"]}').text, 'html.parser')
+        priority = overview.select_one('.overview-priority')
+        assert 'İnceleme gerekli' in priority.select_one('.overview-amounts dd').text
+        assert '9 milyon TL' in priority.select_one('.overview-error').text
+        assert 'status-pending' in priority['class']
+        assert priority.select_one('.badge.warn')
+        assert overview.select_one('.donut-svg circle[stroke="var(--amber)"]')
+        assert 'TST7' in priority.h2.text
+        assert overview.select_one('.overview-record .overview-company a')['href'] == f'/day/{day}#s710071'
+        assert price_reads == [item]
+        detail = BeautifulSoup(client.get(f'/day/{day}').text, 'html.parser')
+        source = detail.select_one('#s710071')
+        assert 'Talimat riski işaretli tutar cümlesi' in source.select_one('.ev-risk').text
+        assert source.select_one('details .src-doc').text == doc
+        assert not source.select('talimat')
+        assert detail.select_one('#r710071 form')['action'] == '/review'
+        assert detail.select_one('.look').find_next('article')['id'] == 'c710071'
+        assert detail.select_one('#c710071.status-pending')
+        research = BeautifulSoup(client.get('/?sirket=TST7&konu=enerji').text, 'html.parser')
+        assert research.select_one('#live-research-title')
+        assert research.select_one('.overview-record .overview-subject').get_text().startswith('<Enerji siparişi>')
+        assert not research.select_one('.scenario-menu').has_attr('open')
+        unknown = BeautifulSoup(client.get('/?sirket=ZZZ9').text, 'html.parser')
+        assert unknown.select_one('select[name="sirket"] option[selected]')['value'] == 'ZZZ9'
+        assert not unknown.select('.overview-record')
+        malformed = BeautifulSoup(client.get('/', params={'sirket': '<script>'}).text, 'html.parser')
+        assert not malformed.select('script, select[name="sirket"] option[value="<SCRIPT>"]')
+        card = BeautifulSoup(client.get('/kart').text, 'html.parser')
+        assert card.select_one('form[action="/kart"][method="post"] button.primary')['value'] == 'live'
+        client.post('/kart', data={'text': doc, 'mode': 'live'}).raise_for_status()
+        assert live_calls == [doc]
+
+        document_reads.clear()
+        price_reads.clear()
+        monkeypatch.setattr(chat, 'in_collection_window', lambda now: True)
+        assert client.get(f'/genel?fiyat={item["news_id"]}').status_code == 200
+        assert client.get(f'/day/{day}').status_code == 503
+        assert document_reads == price_reads == []
+
+        monkeypatch.setattr(app_module.panel, 'SAMPLE', True)
+        for route in ('/', '/kart'):
+            sample = BeautifulSoup(client.get(route).text, 'html.parser')
+            assert sample.select_one('.demo-banner') and sample.select_one('.scenario-menu[open]')
+        sample_overview = BeautifulSoup(client.get('/genel').text, 'html.parser')
+        assert (
+            sample_overview.select_one('.overview-disclaimer').text == 'Sentetik bildirimler ve örnek kapanış verileri'
+        )

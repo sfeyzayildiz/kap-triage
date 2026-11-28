@@ -38,22 +38,11 @@ MAX_CHARS = 30000
 MAX_BODY = MAX_CHARS * 8  # bytes of the urlencoded form: a Turkish letter is up to 6 bytes there, plus the link
 KAP_PREFIX = 'https://www.kap.org.tr/'
 NOTE = 'Matriks çapraz kontrolü ve önem skoru bu sayfada yok (lisanslı veri gerektirir).'
-# card styles on top of the panel's CSS
-CSS = (
-    'textarea,input[name=link]{width:100%;box-sizing:border-box}'
-    'dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}dd{margin:0}'
-    '.ok{color:var(--green);font-weight:600}.note{opacity:.75;font-size:14px}'
-    'p.flag{border-left:0;color:var(--red);font-weight:700}'
-    '.lab-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;margin:16px 0}'
-    '.lab-select-form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:10px 0 12px}'
-    '.lab-select-form label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted);font-weight:600;flex:1 1 220px}'
-    '.lab-select-form select{width:100%}'
-    '.lab-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}'
-    '.lab-actions button{margin-right:0}'
-    '.card.unmatched{border-left:4px solid var(--amber)}'
-    '@media (max-width:860px){.lab-grid{grid-template-columns:1fr}}'
-    '@media (max-width:640px){dl{grid-template-columns:1fr}dt{font-weight:600;margin-top:4px}}'
-)
+CSS = """
+.kart-input label[for=kart-link]{margin-top:8px}
+.kart-input .actions{align-items:center}
+.card.unmatched{border-left:3px solid var(--amber)}
+"""
 EVENT_TR = {'order': 'sipariş', 'contract': 'sözleşme', 'tender': 'ihale', 'other': 'diğer'}
 ORIGIN_TR = {'domestic': 'yurt içi', 'foreign': 'yurt dışı', 'unknown': 'belirtilmemiş'}
 
@@ -148,7 +137,9 @@ def live_journey_steps(data, sentence):
         if sentence
         else ('Çıkarım başarısız; kaynak eşleştirilmedi' if run_failed else 'Tutar eşleşmesi yok veya tutar boş')
     )
-    verify_step = f'Uyarı: {"; ".join(reasons)}' if data.get('needs_review') else 'Kod, çift okuma ve kaynakta uyarı yok'
+    verify_step = (
+        f'Uyarı: {"; ".join(reasons)}' if data.get('needs_review') else 'Kod, çift okuma ve kaynakta uyarı yok'
+    )
     review_step = (
         'KONTROL ET · analist incelemesi gerekli'
         if data.get('needs_review')
@@ -183,29 +174,34 @@ def highlight_scenario_source(scenario):
 
 
 def render_scenario_card_html(scenario):
-    """Side-by-side prepared synthetic scenario card reusing Phase 2A's explainability & verification profile."""
+    """Prepared synthetic scenario card with its source and verification profile."""
     e = html.escape
     data = scenario['data']
     flag = bool(data.get('needs_review'))
     cls = ' flag' if flag else (' high' if scenario.get('importance', {}).get('level') == 'high' else '')
     parts = [
-        f'<section class="card{cls}" id="analiz-sonuc">',
+        f'<article class="card research-card{cls}" id="analiz-sonuc">',
         '<div class="row-between">',
         f'<div><span class="ticker-pill">{e(scenario["code"])}</span> <b>{e(scenario["name"])}</b></div>',
         '<span class="badge high">Hazır senaryo · canlı LLM değil</span></div>',
         (
-            '<p class="flag">KONTROL ET: ' + e('; '.join(reasons_tr(data))) + '</p>'
+            '<p class="review-callout"><strong>KONTROL ET: ' + e(' · '.join(reasons_tr(data))) + '</strong></p>'
             if flag
-            else '<p class="ok">Hazır senaryoda kayıtlı doğrulama uyarısı yok</p>'
+            else '<p><span class="badge ok">Uyarı yok</span></p>'
         ),
-        f'<div class="big-val{" red" if scenario["code"] == "SGL1" else ""}">{e(scenario["output_amount"])}</div>',
+        f'<h3>{e(scenario["topic"])}</h3>',
     ]
-    if scenario.get('comparison'):
-        cmp_html = ''.join(
-            f'<div class="cmp-card"><small class="muted">{e(lbl)}</small><b class="{e(c)}">{e(val)}</b></div>'
-            for lbl, val, c in scenario['comparison']
-        )
-        parts.append(f'<div class="cmp-grid">{cmp_html}</div>')
+    metrics = scenario.get('comparison') or (
+        ('Kaynak metindeki tutar', scenario['source_amount'], 'ok'),
+        ('Hazır model çıktısı', scenario['output_amount'], ''),
+    )
+    tiles = ''.join(
+        f'<div class="{"kart-amt-err" if tone == "red" else "kart-amt-src" if tone == "ok" else ""}">'
+        f'<dt>{e(label)}</dt><dd class="{"overview-error" if tone == "red" else "overview-warn" if tone == "warn" else ""}">'
+        f'{e(value)}</dd></div>'
+        for label, value, tone in metrics
+    )
+    parts.append(f'<dl class="overview-amounts">{tiles}</dl>')
     rows = [
         ('Şirket', f'{scenario["code"]} · {scenario["name"]}'),
         ('Tarih', scenario['date']),
@@ -217,12 +213,16 @@ def render_scenario_card_html(scenario):
     ]
     if scenario.get('importance', {}).get('level'):
         rows.append(('Finansal öncelik', f'Yüksek (skor {scenario["importance"]["score"]})'))
-    parts.append('<dl>' + ''.join(f'<dt>{e(k)}</dt><dd>{e(str(v))}</dd>' for k, v in rows) + '</dl>')
+    parts.append('<dl class="meta">' + ''.join(f'<dt>{e(k)}</dt><dd>{e(str(v))}</dd>' for k, v in rows) + '</dl>')
     parts.append(f'<p class="muted">{e(scenario["note"])}</p>')
+    parts.append(
+        '<details class="kart-checks card-source"><summary>Örnek kaynak metni</summary>'
+        f'<div class="src-doc">{highlight_scenario_source(scenario)}</div></details>'
+    )
     parts.append(render_explanations([scenario_profile(scenario)]))
     parts.append(
         '<p class="note">Önceden kaydedilmiş sentetik senaryo çıktısıdır. Canlı RAG veya canlı LLM çağrısı yapılmadı.</p>'
-        '</section>'
+        '</article>'
     )
     return ''.join(parts)
 
@@ -240,7 +240,7 @@ def render_unmatched_notice(selected_code=None):
         '<div class="row-between"><b>Bu metin kayıtlı hazır senaryolarla eşleşmiyor</b>'
         '<span class="badge high">Sahte sonuç üretilmedi</span></div>'
         '<p>Değiştirilmiş veya bilinmeyen metinler için hazır/sahte analiz sonucu üretilmez. '
-        'Kendi metninizi incelemek için soldaki <b>Canlı kart üret (yerel Ollama)</b> düğmesini kullanabilir '
+        'Kendi metninizi incelemek için yukarıdaki <b>Canlı kart üret (yerel Ollama)</b> düğmesini kullanabilir '
         'veya kayıtlı bir sentetik senaryoyu geri yükleyebilirsiniz.</p>'
         f'{restore}</section>'
     )
@@ -248,19 +248,24 @@ def render_unmatched_notice(selected_code=None):
 
 def render_card_html(data, text, link=None):
     e = html.escape
-    parts = ['<section class="card" id="analiz-sonuc">']
+    cls = 'flag' if data.get('needs_review') else 'feature'
+    parts = [f'<article class="panel-box card research-card {cls}" id="analiz-sonuc">']
     sentence = None
     if data.get('needs_review'):
-        parts.append('<p class="flag">KONTROL ET: ' + e('; '.join(reasons_tr(data))) + '</p>')
+        parts.append(
+            '<p class="review-callout"><strong>KONTROL ET: ' + e(' · '.join(reasons_tr(data))) + '</strong></p>'
+        )
     else:
-        parts.append('<p class="ok">Uyarı yok</p>')
+        parts.append('<p><span class="badge ok">Uyarı yok</span></p>')
     if RUN_ERROR in (data.get('needs_review_reasons') or []):
         parts.append(f'<p>Çıkarım başarısız ({e(str(data.get("error")))}). Ollama açık mı, model yüklü mü?</p>')
     else:
-        parts.append('<dl>' + ''.join(f'<dt>{e(k)}</dt><dd>{e(str(v))}</dd>' for k, v in card_rows(data)) + '</dl>')
+        parts.append(
+            '<dl class="meta">' + ''.join(f'<dt>{e(k)}</dt><dd>{e(str(v))}</dd>' for k, v in card_rows(data)) + '</dl>'
+        )
         sentence, spans = source_sentence(text, data.get('amount'))
         if sentence:
-            parts.append(f'<p class="src"><b>Kaynak cümle:</b> {marked(sentence, spans)}</p>')
+            parts.append(f'<p class="src-doc"><b>Kaynak cümle:</b> {marked(sentence, spans)}</p>')
     if link:
         if SAMPLE_KAP_RE.match(link):
             parts.append('<p><span class="badge">Örnek kaynak</span></p>')
@@ -280,7 +285,7 @@ def render_card_html(data, text, link=None):
             ]
         )
     )
-    parts.append(f'<p class="note">{e(NOTE)}</p></section>')
+    parts.append(f'<p class="note-line">{e(NOTE)}</p></article>')
     return ''.join(parts)
 
 
@@ -310,11 +315,12 @@ DEFAULT_JOURNEY_STEPS = (
 )
 
 
-def render_body(text='', link='', card='', *, scenario=None, journey=''):
-    """Side-by-side text analysis screen: selectable synthetic scenarios + live paste card + disclosure journey."""
+def render_body(text='', link='', card='', *, scenario=None, journey='', sample=False):
+    """Three steps for live text analysis and the prepared synthetic examples."""
     e = html.escape
     active = SCENARIO_BY_CODE.get(scenario) if isinstance(scenario, str) else scenario
     active_code = active['code'] if active else ''
+    synthetic_first = sample or bool(active)
 
     options = '<option value="">(hazır senaryo seçin)</option>' + ''.join(
         f'<option value="{e(s["code"])}"{" selected" if s["code"] == active_code else ""}>'
@@ -327,69 +333,53 @@ def render_body(text='', link='', card='', *, scenario=None, journey=''):
         for s in SCENARIOS
     )
     ex = ''.join(f'<a class="qbtn" href="/kart?ornek={i}">{e(p.stem)}</a>' for i, p in enumerate(examples(), 1))
+    hidden_sc = f'<input type="hidden" name="scenario" value="{e(active_code)}">' if active else ''
+    restore = f'<a class="btn-sec" href="/kart?senaryo={e(active_code)}">Örnek metni geri yükle</a>' if active else ''
+    clear = '<a class="btn-sec" href="/kart">Temizle</a>' if text or card else ''
+    live_cls = 'btn-sec' if active else 'primary'
+    scenario_cls = 'primary' if active else 'btn-sec'
+    live_button = f'<button class="{live_cls}" name="mode" value="live">Canlı kart üret (yerel Ollama)</button>'
+    scenario_button = f'<button class="{scenario_cls}" name="mode" value="scenario">Hazır senaryoyu incele</button>'
+    buttons = scenario_button + live_button if active else live_button + scenario_button
 
-    source_block = ''
-    if active:
-        source_block = (
-            '<div style="margin:10px 0 12px"><div class="muted" style="margin-bottom:6px">'
-            '<b>Örnek kaynak metni</b> (tutar ve risk cümlesi işaretli)</div>'
-            f'<div class="src-doc">{highlight_scenario_source(active)}</div></div>'
-        )
-    hidden_sc = f'<input type="hidden" name="scenario" value="{e(active_code)}">' if active_code else ''
-    restore_btn = (
-        f'<a class="btn-sec" href="/kart?senaryo={e(active_code)}">Örnek metni geri yükle</a>' if active_code else ''
-    )
-
-    right_panel = (
-        card
-        if card
-        else (
-            '<div class="empty-box">Soldan bir sentetik senaryo seçin veya kendi KAP metninizi yapıştırıp '
-            'analiz düğmesine basın. Çıkarılan alanlar, kaynak kanıtı ve doğrulama profili burada gösterilir.</div>'
-        )
-    )
-    journey_html = (
-        journey
-        if journey
-        else render_journey(
-            DEFAULT_JOURNEY_STEPS,
-            caption='Mimari akış özetidir. Bir hazır senaryo seçtiğinizde veya canlı kart ürettiğinizde ilgili bildirimin adımları gösterilir.',
-        )
-    )
-
-    return (
-        '<section class="chat-intro"><div class="eyebrow">Metin analizi · kaynak ve doğrulama</div>'
-        '<h1>KAP bildirim kartı ve metin analizi</h1>'
-        '<p>Sentetik bildirim senaryolarında kaynak metin ile çıkarılan alanları yan yana inceleyin ya da '
-        'kap.org.tr\'den bir "Yeni İş İlişkisi" metnini yerel Ollama ile analiz edin. Metin dışarı gönderilmez '
-        've diske yazılmaz.</p></section>'
-        '<div class="panel-box">'
-        '<div class="row-between"><h2>Hazır sentetik bildirim örnekleri</h2>'
-        '<span class="badge high">Hazır senaryolar · modelsiz önizleme</span></div>'
-        '<form class="lab-select-form" method="get" action="/kart">'
+    presets = (
+        '<section class="research-section" aria-labelledby="kart-presets-title">'
+        '<div class="row-between"><h2 id="kart-presets-title">'
+        f'{1 if synthetic_first else 2}. Hazır Sentetik Örnekler ({len(SCENARIOS)})</h2>'
+        '<span class="badge">Hazır senaryo</span></div>'
+        f'<details class="panel-box research-presets scenario-menu"{" open" if synthetic_first else ""}>'
+        '<summary>Örnek metin ve senaryolar</summary>'
+        '<form class="filter-form research-filter" method="get" action="/kart">'
         f'<label>Örnek senaryo<select name="senaryo">{options}</select></label>'
-        '<button type="submit">Örneği yükle</button></form>'
+        '<button class="btn-sec">Örneği yükle</button></form>'
         f'<div class="quick-links">{scenario_pills}</div>'
-        f'<div class="muted" style="margin-top:8px">Canlı test metinleri (yerel Ollama için):</div>'
-        f'<div class="quick-links">{ex}</div></div>'
-        '<div class="lab-grid">'
-        '<article class="panel-box feature"><h2>1. Kaynak bildirim ve metin</h2>'
-        f'{source_block}'
-        '<form method="post" action="/kart">'
-        f'{hidden_sc}'
-        f'<label class="muted" for="kart-text">Bildirim metni</label>'
-        f'<textarea id="kart-text" name="text" rows="10" maxlength="{MAX_CHARS}" required>{e(text)}</textarea>'
-        f'<p><input name="link" placeholder="KAP linki (isteğe bağlı, https://www.kap.org.tr/...)" value="{e(link)}"></p>'
-        '<div class="lab-actions">'
-        '<button type="submit" name="mode" value="scenario">Hazır senaryoyu incele</button>'
-        '<button type="submit" name="mode" value="live" class="btn-sec">Canlı kart üret (yerel Ollama)</button>'
-        f'{restore_btn}</div></form>'
-        '<p class="note-line">Hazır senaryo modu yalnızca kayıtlı sentetik metinler için belgelenmiş çıktıyı gösterir; '
-        'değiştirilmiş veya yeni metinler için sahte analiz sonucu üretmez. Canlı analiz yerel Ollama ile yaklaşık 30-60 sn sürer.</p>'
-        '</article>'
-        f'<article class="panel-box"><h2>2. Çıkarılan alanlar ve doğrulama</h2>{right_panel}</article>'
-        '</div>'
-        f'<section class="panel-box">{journey_html}</section>'
+        '<p class="muted">Yerel Ollama ile denemek için örnek metinler</p>'
+        f'<div class="quick-links">{ex}</div></details></section>'
+    )
+    form = (
+        '<section class="research-section" aria-labelledby="kart-input-title">'
+        '<div class="row-between"><h2 id="kart-input-title">'
+        f'{2 if synthetic_first else 1}. Bildirim Metni</h2><span class="muted">En fazla 30.000 karakter</span></div>'
+        '<form class="panel-box stack-form kart-input" method="post" action="/kart">'
+        f'{hidden_sc}<label for="kart-text">Bildirim metni</label>'
+        f'<textarea id="kart-text" name="text" rows="4" maxlength="{MAX_CHARS}" required>{e(text)}</textarea>'
+        '<label for="kart-link">KAP bağlantısı (isteğe bağlı)</label>'
+        f'<input id="kart-link" name="link" placeholder="https://www.kap.org.tr/…" value="{e(link)}">'
+        '<div class="row-between">'
+        f'<div class="actions no-margin">{buttons}{restore}{clear}</div>'
+        '<a class="btn-sec" href="/">Araştırmaya git →</a></div></form></section>'
+    )
+
+    journey_html = journey or render_journey(DEFAULT_JOURNEY_STEPS, caption='Genel 5 adımlı mimari akış özetidir.')
+    result = card or '<div class="empty-box">Bir bildirim metni girin veya hazır bir sentetik örnek seçin.</div>'
+    ordered_steps = presets + form if synthetic_first else form + presets
+    return (
+        '<p class="overview-disclaimer">Canlı çıkarım yerel Ollama ile çalışır. Metin diske yazılmaz.</p>'
+        '<h1>Bildirim Kartı</h1>'
+        f'{ordered_steps}'
+        '<section class="research-section" aria-labelledby="kart-result-title">'
+        '<div class="row-between"><h2 id="kart-result-title">3. Sonuç Kartı</h2></div>'
+        f'{result}<div class="panel-box">{journey_html}</div></section>'
     )
 
 
