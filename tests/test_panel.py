@@ -212,6 +212,8 @@ def test_panel():
     db_routes = [
         ('/day/2026-11-09', ''),
         ('/api/v1/desks/latest', ''),
+        ('/api/desks/2026-11-09', ''),
+        ('/api/desks/latest', ''),
         ('/themes', ''),
         ('/themes/2026-11-09', ''),
         ('/form', f'type={sym_kind}'),

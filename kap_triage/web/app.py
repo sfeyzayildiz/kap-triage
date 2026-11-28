@@ -512,13 +512,27 @@ def api_day(request: Request, day: str):
     return as_json(request, 200, {'day': day, 'items': items})
 
 
+def _desks_response(request: Request, day: str | None):
+    items = panel.load_day(day) if day and panel.valid_day(day) else None
+    if items is None:
+        return as_json(request, 404, {'error': 'no morning list', 'day': day})
+    return as_json(request, 200, desks.payload(day, items, panel.load_sectors(), panel.DESKS))
+
+
 @app.get('/api/v1/desks/{day}')
 def api_desks(request: Request, day: str):
     # docs/n8n_routing_rule.md: what n8n reads (no amounts, no disclosure text)
     if day == 'latest':
         all_days = panel.available_days()
         day = all_days[0] if all_days else None
-    items = panel.load_day(day) if day and panel.valid_day(day) else None
-    if items is None:
+    return _desks_response(request, day)
+
+
+@app.get('/api/desks/{day}')
+def api_desks_compat(request: Request, day: str):
+    # Compatibility alias for explicit YYYY-MM-DD dates only; reject 'latest' to prevent stale resends.
+    if day == 'latest':
+        return as_json(request, 400, {'error': 'explicit day required', 'day': day})
+    if not panel.valid_day(day):
         return as_json(request, 404, {'error': 'no morning list', 'day': day})
-    return as_json(request, 200, desks.payload(day, items, panel.load_sectors(), panel.DESKS))
+    return _desks_response(request, day)

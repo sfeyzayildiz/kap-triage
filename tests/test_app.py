@@ -377,3 +377,85 @@ def test_local_http_date_validation_and_safe_return_targets(clean_data_dir, monk
     # Non-http Origin is refused; missing Origin (curl/local) still works
     assert client.post('/chat/clear', headers={'Origin': 'javascript://127.0.0.1'}, follow_redirects=False).status_code == 403
     assert client.post('/chat/clear', follow_redirects=False).status_code == 303
+
+
+def test_desks_compat_route_and_guards(monkeypatch, clean_data_dir):
+    import json
+    from pathlib import Path
+    import kap_triage.analysis.desks as desks
+    import kap_triage.web.panel as panel
+
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: False)
+    monkeypatch.setattr(panel, 'load_sectors', lambda: {'SYN1': 'Savunma'})
+
+    # Synthetic populated day with sensitive numbers and disclosure text that must never leak
+    synthetic_item = {
+        'news_id': '990001',
+        'symbol': 'SYN1',
+        'kap_url': 'https://www.kap.org.tr/tr/Bildirim/990001',
+        'amount': 50000000.0,
+        'currency': 'USD',
+        'aciklama': 'Gizli sözleşme detayı 50.000.000 USD %42 tutarında anlaşma.',
+        'importance': {
+            'level': 'high',
+            'score': 90,
+            'amount_try': 1750000000.0,
+            'needs_review': True,
+            'needs_review_reasons': ['currency_unclear'],
+            'reasons': [{'code': 'size_vs_revenue', 'ratio': 0.42}, {'code': 'foreign_currency', 'currency': 'USD'}],
+        },
+    }
+    Path(clean_data_dir, 'morning_2026-11-10.jsonl').write_text(
+        json.dumps(synthetic_item, ensure_ascii=False) + '\n', encoding='utf-8'
+    )
+    # Verified empty day (file exists, empty)
+    Path(clean_data_dir, 'morning_2026-11-11.jsonl').write_text('', encoding='utf-8')
+
+    # Compat route returns direct JSON identical to /api/v1/desks/{day} with strict CSP and no money/text leaks
+    r_v1 = client.get('/api/v1/desks/2026-11-10', headers={'Host': 'panel:8765'}, follow_redirects=False)
+    r_compat = client.get('/api/desks/2026-11-10', headers={'Host': 'panel:8765'}, follow_redirects=False)
+    assert r_v1.status_code == 200 and r_compat.status_code == 200
+    assert r_compat.json() == r_v1.json()
+    assert r_compat.headers['content-type'].startswith('application/json')
+    assert r_compat.headers['content-security-policy'] == app_module.CSP
+    assert client.get('/api/desks/2026-11-10', headers={'Host': '127.0.0.1:8765'}).status_code == 200
+
+    body = r_compat.json()
+    assert body['day'] == '2026-11-10' and len(body['desks']) == 1
+    raw_json = r_compat.text
+    for d in body['desks']:
+        assert not desks.leaks(d['subject'])
+        assert not desks.leaks(d['text'])
+    for forbidden in ('50000000', '50.000.000', 'USD', '%42', 'Gizli sözleşme'):
+        assert forbidden not in raw_json
+
+    # Verified empty day -> 200 with empty desks list; missing day -> 404 (never falls back to older day)
+    r_empty = client.get('/api/desks/2026-11-11', headers={'Host': 'panel:8765'})
+    assert r_empty.status_code == 200 and r_empty.json() == {'day': '2026-11-11', 'desks': []}
+    r_missing = client.get('/api/desks/2026-11-12', headers={'Host': 'panel:8765'})
+    assert r_missing.status_code == 404 and r_missing.json() == {'error': 'no morning list', 'day': '2026-11-12'}
+
+    # 'latest' is explicitly rejected on /api/desks/{day}, while /api/v1/desks/latest stays intact for existing clients
+    r_latest_compat = client.get('/api/desks/latest', headers={'Host': 'panel:8765'})
+    assert r_latest_compat.status_code == 400 and r_latest_compat.json() == {
+        'error': 'explicit day required',
+        'day': 'latest',
+    }
+    r_latest_v1 = client.get('/api/v1/desks/latest', headers={'Host': 'panel:8765'})
+    assert r_latest_v1.status_code == 200 and r_latest_v1.json() == {'day': '2026-11-11', 'desks': []}
+
+    # Invalid calendar dates are rejected cleanly
+    for bad_day in ('2026-02-30', '2026-13-01', 'not-a-day'):
+        r_bad = client.get(f'/api/desks/{bad_day}', headers={'Host': 'panel:8765'})
+        assert r_bad.status_code == 404 and r_bad.json() == {'error': 'no morning list', 'day': bad_day}
+
+    # Foreign Host header is refused on both routes
+    assert client.get('/api/desks/2026-11-10', headers={'Host': 'evil.example'}).status_code == 403
+    assert client.get('/api/v1/desks/2026-11-10', headers={'Host': 'evil.example'}).status_code == 403
+
+    # Nightly collection window (23:40-23:50) blocks both routes with 503 JSON before reading DB
+    monkeypatch.setattr(chat, 'in_collection_window', lambda now: True)
+    monkeypatch.setattr(panel, 'load_sectors', lambda: (_ for _ in ()).throw(AssertionError('DB read in window')))
+    for path in ('/api/desks/2026-11-10', '/api/desks/latest', '/api/v1/desks/2026-11-10'):
+        r_win = client.get(path, headers={'Host': 'panel:8765'})
+        assert r_win.status_code == 503 and r_win.json() == {'error': 'collection window', 'retry_after': '23:50'}

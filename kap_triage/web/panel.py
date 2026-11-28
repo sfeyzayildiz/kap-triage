@@ -301,7 +301,7 @@ WINDOW_MSG = "Gece toplama penceresi (23:40-23:50): veritabanına dokunulmuyor. 
 def reads_db(path, query=''):
     """GET routes that open the DB (day page: sectors, prices, source sentences; desks JSON: sectors;
     form step 2 with a company: symbols; themes: counts, sectors, links)."""
-    if re.match(r'^/(day|api/v1/desks)/', path) or path == '/themes' or path.startswith('/themes/'):
+    if re.match(r'^/(day|api/(v1/)?desks)/', path) or path == '/themes' or path.startswith('/themes/'):
         return True
     if path == '/form':
         kind = (parse_qs(query).get('type') or [None])[0]
