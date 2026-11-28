@@ -48,7 +48,7 @@
       "typeVersion": 2,
       "position": [240, 100],
       "parameters": {
-        "jsCode": "// Webhook: ?day=YYYY-MM-DD; schedule: expected list day in Europe/Istanbul (never 'latest')\nconst input = $input.first().json || {};\nconst q = input.query || {};\nconst isValidDay = (s) => {\n  if (typeof s !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return false;\n  const [y, m, d] = s.split('-').map(Number);\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;\n};\nconst expectedListDay = (rawNow) => {\n  const now = rawNow ? new Date(rawNow) : new Date();\n  if (Number.isNaN(now.getTime())) throw new Error('Geçersiz tetikleme zamanı.');\n  const parts = Object.fromEntries(\n    new Intl.DateTimeFormat('en-CA', {\n      timeZone: 'Europe/Istanbul',\n      year: 'numeric',\n      month: '2-digit',\n      day: '2-digit',\n      hour: '2-digit',\n      hour12: false,\n    })\n      .formatToParts(now)\n      .map((p) => [p.type, p.value])\n  );\n  const y = Number(parts.year);\n  const m = Number(parts.month);\n  const d = Number(parts.day);\n  const hour = Number(parts.hour) % 24;\n  const target = new Date(Date.UTC(y, m - 1, hour >= 12 ? d : d - 1));\n  return target.toISOString().slice(0, 10);\n};\nlet day;\nif (q.day !== undefined && q.day !== '') {\n  if (!isValidDay(q.day)) throw new Error(`Geçersiz gün parametresi: ${q.day}`);\n  day = q.day;\n} else {\n  day = expectedListDay(input.timestamp);\n}\nreturn [{ json: { day, expectedDay: day, timezone: 'Europe/Istanbul' } }];"
+        "jsCode": "const input = $input.first().json;\nconst isValidDay = (value) => {\n  if (typeof value !== 'string' || value.length !== 10 || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ||\n      value.startsWith('0000')) return false;\n  const date = new Date(`${value}T00:00:00Z`);\n  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;\n};\n\nif (Object.hasOwn(input, 'query')) {\n  const day = input.query?.day;\n  if (!isValidDay(day)) throw new Error('Elle tetikleme için tek bir geçerli YYYY-MM-DD tarihi gerekli.');\n  return [{ json: { day } }];\n}\n\n// Schedule Trigger supplies an ISO timestamp with an offset. Use the Istanbul calendar even if\n// the worker is in a different timezone. UTC below is only used for arithmetic on calendar dates.\nconst stamp = input.timestamp;\nif (typeof stamp !== 'string' || !isValidDay(stamp.slice(0, 10)) ||\n    !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/.test(stamp)) {\n  throw new Error('Geçersiz zamanlanmış tetikleme zamanı.');\n}\nconst instant = new Date(stamp);\nif (Number.isNaN(instant.getTime())) throw new Error('Geçersiz zamanlanmış tetikleme zamanı.');\nconst parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit',\n}).formatToParts(instant).map(({ type, value }) => [type, value]));\nconst localDate = new Date(`${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T00:00:00Z`);\nconst weekday = localDate.getUTCDay();\nif (weekday === 0 || weekday === 6) throw new Error('Otomatik tetikleme yalnızca hafta içi çalışır.');\n\nreturn (weekday === 1 ? [3, 2, 1] : [1]).map((daysAgo) => {\n  const day = new Date(localDate);\n  day.setUTCDate(day.getUTCDate() - daysAgo);\n  return { json: { day: day.toISOString().slice(0, 10) } };\n});"
       }
     },
     {
@@ -60,9 +60,23 @@
       "parameters": {
         "url": "=http://panel:8765/api/v1/desks/{{ $json.day }}",
         "options": {
-          "timeout": 30000
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "body"
+            }
+          }
         }
-      }
+      },
+      "onError": "continueRegularOutput"
     },
     {
       "id": "b1f0c6a2-0010-4d6e-9a10-000000000010",
@@ -71,17 +85,47 @@
       "typeVersion": 2,
       "position": [600, 100],
       "parameters": {
-        "jsCode": "// Verify the panel returned the exact expected list day; refuse stale or mismatched payloads\nconst expected = $('Hangi gün?').first().json.expectedDay;\nconst body = $input.first().json;\nif (!body || body.day !== expected) {\n  throw new Error(`Beklenen liste günü ${expected}, gelen ${body && body.day ? body.day : 'yok'}`);\n}\nif (!Array.isArray(body.desks)) {\n  throw new Error('Geçersiz masa listesi yanıtı.');\n}\nreturn [{ json: body }];"
+        "jsCode": "// Full HTTP responses preserve status codes. Follow the paired input for each response.\nreturn $input.all().flatMap(({ json: response }, index) => {\n  const day = $('Hangi gün?').itemMatching(index).json.day;\n  const result = (status) => [{ json: { day, status }, pairedItem: { item: index } }];\n  if (Object.hasOwn(response, 'error')) return result('request_error');\n\n  const httpStatus = response.statusCode;\n  let body;\n  try {\n    body = JSON.parse(response.body);\n  } catch {\n    return result(httpStatus === 200 ? 'invalid_response' : 'http_error');\n  }\n  if (body && Object.hasOwn(body, 'day') && body.day !== day) return result('date_mismatch');\n  if (httpStatus === 404 && body?.day === day && body.error === 'no morning list') return result('missing');\n  if (httpStatus === 503 && body?.error === 'collection window') return result('collection_window');\n  if (httpStatus !== 200) return result('http_error');\n  if (body?.day !== day) return result('date_mismatch');\n  if (!Array.isArray(body.desks) || !body.desks.every((desk) =>\n    desk && ['desk', 'to', 'subject', 'text'].every((field) =>\n      typeof desk[field] === 'string' && desk[field].trim()))) return result('invalid_response');\n\n  // An empty API list says nothing about the success of the collection.\n  if (body.desks.length === 0) return result('empty');\n  return body.desks.map(({ desk, to, subject, text }) => ({\n    json: { day, status: 'send', desk, to, subject, text },\n    pairedItem: { item: index },\n  }));\n});"
       }
     },
     {
       "id": "b1f0c6a2-0005-4d6e-9a10-000000000005",
-      "name": "Masa başına ayır",
-      "type": "n8n-nodes-base.splitOut",
-      "typeVersion": 1,
-      "position": [720, 100],
+      "name": "Masa sonuçlarını işle",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [820, 100],
       "parameters": {
-        "fieldToSplitOut": "desks",
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "b1f0c6a2-0011-4d6e-9a10-000000000011",
+      "name": "Gönderim gerekli mi?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1040, 220],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1f0c6a2-0014-4d6e-9a10-000000000014",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "send",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       }
     },
@@ -90,7 +134,7 @@
       "name": "Masaya e-posta",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
-      "position": [960, 100],
+      "position": [1260, 220],
       "credentials": {
         "smtp": {
           "id": "kapMailpitSmtp01",
@@ -106,6 +150,18 @@
         "options": {
           "appendAttribution": false
         }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false
+    },
+    {
+      "id": "b1f0c6a2-0012-4d6e-9a10-000000000012",
+      "name": "SMTP sonucunu işle",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1480, 220],
+      "parameters": {
+        "jsCode": "const { day, desk, to } = $('Gönderim gerekli mi?').itemMatching(0).json;\nconst response = $input.first().json;\nconst accepted = !Object.hasOwn(response, 'error') &&\n  Array.isArray(response.accepted) && response.accepted.includes(to);\nreturn [{ json: { day, desk, status: accepted ? 'smtp_accepted' : 'smtp_error' } }];"
       }
     },
     {
@@ -113,9 +169,9 @@
       "name": "Özet",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1200, 100],
+      "position": [1040, -40],
       "parameters": {
-        "jsCode": "// One line for the caller: which day, how many desk e-mails were sent\nconst day = $('Panelden masa listesi').first().json.day;\nreturn [{ json: { day, sent: $input.all().length } }];"
+        "jsCode": "const byDay = new Map();\nfor (const { json: { day, desk, status } } of $input.all()) {\n  if (!byDay.has(day)) byDay.set(day, { day, status, sent: 0, failedDesks: [] });\n  const result = byDay.get(day);\n  if (status === 'smtp_accepted') result.sent += 1;\n  if (status === 'smtp_error') result.failedDesks.push(desk);\n}\nconst days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));\nfor (const result of days) {\n  if (result.failedDesks.length) result.status = result.sent ? 'partial_failure' : 'smtp_error';\n  else if (result.sent) result.status = 'sent';\n}\nconst sent = days.reduce((total, result) => total + result.sent, 0);\nreturn [{ json: { ...(days.length === 1 ? { day: days[0].day } : {}), sent, days } }];"
       }
     },
     {
@@ -127,7 +183,7 @@
       "parameters": {
         "width": 560,
         "height": 200,
-        "content": "## Karar kodda, n8n taşır\nMasa = şirketin Matriks sektörü; sıra ve metin panelin `/api/v1/desks/<gün>` adresinde **kodla** üretilir. n8n masa, öncelik ya da metin seçmez.\nE-postada tutar, oran ve bildirim metni yok; ayrıntı panelde."
+        "content": "## Karar kodda, n8n taşır\nMasa = şirketin Matriks sektörü; sıra ve metin panelin `/api/v1/desks/<gün>` adresinde **kodla** üretilir. n8n masa, öncelik ya da metin seçmez.\nE-postada tutar, oran ve bildirim metni yok; ayrıntı panelde.\n\n8F.1 taslağı: boş liste toplamanın başarısını doğrulamaz. Mükerrer gönderim koruması tamamlanana kadar canlı kullanım için hazır değildir."
       }
     },
     {
@@ -157,13 +213,25 @@
       "main": [[{ "node": "Günü doğrula", "type": "main", "index": 0 }]]
     },
     "Günü doğrula": {
-      "main": [[{ "node": "Masa başına ayır", "type": "main", "index": 0 }]]
-    },
-    "Masa başına ayır": {
-      "main": [[{ "node": "Masaya e-posta", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Masa sonuçlarını işle", "type": "main", "index": 0 }]]
     },
     "Masaya e-posta": {
-      "main": [[{ "node": "Özet", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "SMTP sonucunu işle", "type": "main", "index": 0 }]]
+    },
+    "Masa sonuçlarını işle": {
+      "main": [
+        [{ "node": "Özet", "type": "main", "index": 0 }],
+        [{ "node": "Gönderim gerekli mi?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gönderim gerekli mi?": {
+      "main": [
+        [{ "node": "Masaya e-posta", "type": "main", "index": 0 }],
+        [{ "node": "Masa sonuçlarını işle", "type": "main", "index": 0 }]
+      ]
+    },
+    "SMTP sonucunu işle": {
+      "main": [[{ "node": "Masa sonuçlarını işle", "type": "main", "index": 0 }]]
     }
   }
 }
