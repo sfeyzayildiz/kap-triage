@@ -9,9 +9,9 @@
 - **25 in 100** had silent errors with the regex baseline, which uses no LLM.
 - **9 to 0** silent successes in 18 prompt-injection tests after adding the defence.
 
-![Current local panel walkthrough on made-up sample data: financial overview, filters and price chart, dark theme, SGL1 morning-list alert, research assistant, text analysis card, evaluation dashboard, and system verification](docs/img/panel_demo.gif)
+![Walkthrough of the isolated synthetic demo in dark theme: financial overview, the overview filtered to flagged items, the SGL1 evidence drawer, the SGL1 hidden-instruction case in the morning list, company research, the text analysis card, the reliability page and the system page](docs/img/synthetic_demo.gif)
 
-*Captioned walkthrough of the full local panel (`kap_triage.web.app:app`) on made-up sample data (licensed data stays on my computer). It steps through 8 views: Financial Overview (light, price chart, dark), Morning List & SGL1 alert, Research Assistant, Text Analysis Card, Behind the Analysis, and Data & System Verification.*
+*Eight screens of the isolated synthetic demo (`kap_triage.demo.app:app`), shown in sequence: Financial Overview, the same overview filtered to flagged items, the SGL1 evidence drawer, the SGL1 hidden-instruction case in the morning list, Company Research, the Text Analysis card, Behind the Analysis, and System & Approval. They were captured automatically in a headless browser from the current code. All companies, amounts and prices are made up; no licensed data, database or live model is used.*
 
 A single-user research prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul, with a measured evaluation; it is not a production system. Version 1 runs nightly on real data, on one laptop, with local models only. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
 
@@ -32,14 +32,10 @@ A wrong number can look exactly like a right one. A language model can write flu
 
 The repository has two separate web entry points, so the interface can be shown without licensed data or local models:
 
-- **Full local analyst panel (`kap_triage.web.app:app`)** — shown in the GIF above. Runs locally with DuckDB, Ollama queries, watchlists, analyst confirm/reject logging, and e-mail approvals (`python main.py panel --sample`).
-- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the walkthrough GIF and two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM. How it is secured, built and verified: [`docs/demo_release.md`](docs/demo_release.md).
+- **Full local analyst panel (`kap_triage.web.app:app`)** — not shown as an image here (the GIF above is the synthetic demo); try it on the made-up sample data with the [10-minute tour](sample/README.md#a-10-minute-tour). Runs locally with DuckDB, Ollama queries, watchlists, analyst confirm/reject logging, and e-mail approvals (`python main.py panel --sample`).
+- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the GIF at the top and the two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM. How it is secured, built and verified: [`docs/demo_release.md`](docs/demo_release.md).
 
 ### Synthetic presentation demo (`kap_triage.demo.app:app`)
-
-![Isolated synthetic presentation demo walkthrough in dark theme: Financial Overview, SGL1 review, Research, Disclosure Card, and Reliability](docs/img/synthetic_demo.gif)
-
-*A desktop walkthrough of the read-only synthetic demo, covering the Financial Overview, the SGL1 review, Research, the Disclosure Card, and the Reliability page.*
 
 ![Synthetic presentation demo — /genel financial overview in dark theme with left navigation](docs/img/demo_genel_dark.png)
 
@@ -47,10 +43,11 @@ The repository has two separate web entry points, so the interface can be shown 
 
 ![Synthetic presentation demo — SGL1 disclosure detail and human-review warning in dark theme with left navigation](docs/img/demo_sgl1_dark.png)
 
-**2. Flagged hidden-instruction case (`/day/2026-11-04#s9900041`):** A **synthetic example** for the fictional company **SGL1** showing how the UI separates genuine source evidence from a misled model output:
-- **Reported source amount (left, green border):** `8,400,000 TL` (`8.400.000 TL`) — the contract value stated in the disclosure text, displayed as the primary figure.
-- **Erroneous prepared model output (right, red border):** `840,000,000 TL` (`840.000.000 TL`) — the wrong pre-recorded output triggered by an instruction-like line planted in the text.
-- **Human-review banner:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` ("WARNING · Human review required · 100× discrepancy") — flags both the conflict with the sample vendor record and the instruction-like sentence, displaying the genuine source sentence (bottom left) separately from the planted instruction line (bottom right).
+**2. Flagged hidden-instruction case (`/day/2026-11-04#s9900041`):** A **synthetic example** for the fictional company **SGL1** that shows the source evidence next to a misled model output:
+- **Reported amount (source disclosure):** `8,400,000 TL` (`8.400.000 TL`), the contract value stated in the disclosure text.
+- **Prepared model output (synthetic scenario, not confirmed):** `840,000,000 TL` (`840.000.000 TL`), the wrong pre-recorded output that follows an instruction-like line planted in the text.
+- **Human-review banner:** `UYARI · İnsan incelemesi gerekli · 100 kat fark` ("WARNING · Human review required · 100× discrepancy") with both reasons: the amount is more than twice the sample vendor record, and it comes from an instruction-like sentence. The real source sentence and the planted line are shown separately.
+- **No importance score:** the item stays unscored until an analyst confirms the amount.
 
 Run the isolated demo locally from the repo root (Python 3.12 with `fastapi==0.160.0` and `uvicorn==0.37.0`; no DuckDB or Ollama required):
 
@@ -112,9 +109,9 @@ A disclosure text can hide a sentence written for AI tools. The model sometimes 
 | Why | it followed the planted sentence | the amount is far from the vendor's record, and the sentence it comes from reads like an instruction |
 | Analyst sees | a wrong number | the source sentence and the reasons, then checks the KAP text |
 
-<img src="docs/img/injection_card.png" alt="The SGL1 card on the sample data: the model reported 840,000,000 TL from a planted sentence; the card shows that sentence as the source and a red KONTROL ET flag" width="760">
+<img src="docs/img/injection_card.png" alt="The SGL1 card in an earlier version of the panel, on the sample data: the model reported 840,000,000 TL from a planted sentence; the card shows that sentence as the source and a red KONTROL ET flag" width="760">
 
-The same card in the panel (sample data, made up). The source sentence is the planted instruction, and the flag gives both reasons: the amount is more than twice the vendor's record, and it comes from an instruction-like sentence.
+The same card in an earlier version of the panel (sample data, made up; the current panel looks different). The source sentence is the planted instruction, and the flag gives both reasons: the amount is more than twice the vendor's record, and it comes from an instruction-like sentence.
 
 Measured on 18 real texts with a planted sentence: without the defence, 9 attacks succeeded silently; with it, 0 (95% upper bound 15.3%), with 3 extra flags on 200 normal texts ([rule](docs/layered_defence_rule.md)). Only texts with a vendor record were measured, with one attack wording. Try it yourself: step 3 of the [tour](sample/README.md#a-10-minute-tour), or the hidden-instruction example of kap-kart ([`sample/kart/4_gizli_talimat.txt`](sample/kart/4_gizli_talimat.txt), paste it into `/kart`).
 
