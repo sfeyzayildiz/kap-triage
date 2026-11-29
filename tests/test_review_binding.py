@@ -129,7 +129,7 @@ def test_stale_confirm_counts_as_pending_everywhere_in_the_ui():
     featured = BeautifulSoup(ov, 'html.parser').select_one('article[aria-labelledby="overview-priority-title"]')
     assert 'status-pending' in featured['class'] and 'İnsan incelemesi gerekli' in featured.text
 
-    day_html = panel.render_day(DAY, [rebuilt], {}, {}, reviews)
+    day_html = panel.render_day(DAY, [rebuilt], {}, {}, reviews, documents={'501': 'Sentetik kaynak metni.'})
     assert 'kontrol edilen 0' in day_html and 'Kontrol edildi' not in day_html
     assert 'name="decision"' in day_html and 'başka çıkarılan değerlere ait' in day_html
     assert 'kontrol et (karar eski çıkarıma ait)' in panel.look_first_box([rebuilt], reviews)
@@ -432,7 +432,8 @@ def test_financial_visibility_across_surfaces(surface, kind, review_session, mon
     day_stats = {DAY: panel.day_counts(items, reviews)}
     overview = lambda: BeautifulSoup(client.get('/genel').text, 'html.parser')
     is_live = surface in ('live_profile', 'live_brief')
-    eligible = kind in ('clean', 'confirmed') if not is_live else kind in ('clean', 'rejected_unflagged')
+    # live extractions inherit a matching human reject, never a confirm
+    eligible = kind in ('clean', 'confirmed') if not is_live else kind == 'clean'
 
     if surface == 'archive':
         cells = BeautifulSoup(client.get('/days').text, 'html.parser').select('tbody td')
@@ -454,7 +455,10 @@ def test_financial_visibility_across_surfaces(surface, kind, review_session, mon
     elif surface == 'live_profile':
         body = chat.render_explanations(agent.search_profiles([hit], {}, item, item['importance'], reviews=reviews))
     elif surface == 'live_brief':
-        body = agent.compose_brief(item['symbol'], {'latest': {'hit': hit, 'data': item, 'importance': item['importance']}})
+        brief = {'latest': {'hit': hit, 'data': item, 'importance': item['importance']}}
+        body = agent.step_compose({'symbol': item['symbol'], 'brief': brief, 'review_aware': True, 'review_log': str(log)})[
+            'answer'
+        ]
     elif surface == 'saved_profile':
         body = chat.render_explanations(agent.search_profiles([hit], {}, reviews=reviews))
     elif surface == 'watchlist':
@@ -613,3 +617,128 @@ def test_live_history_tracks_cached_extraction_and_saved_counterpart(changed, re
     else:
         items[0] = flagged(amount=1.0)
     assert not chat.answer_is_current(context)
+
+
+# A4.1: live paths inherit a matching human reject (never a confirm), history tracks shown importance,
+# and the decision form needs a readable source document.
+
+
+def hit_of(item):
+    return {key: item[key] for key in ('news_id', 'published_at', 'symbol', 'kap_url')}
+
+
+def unflag(item):
+    item['importance'].update(needs_review=False, needs_review_reasons=[])
+    return item
+
+
+def live_outputs(item, log, monkeypatch):
+    """The panel's live research profile, the review-aware company brief and the one-read morning list."""
+    reviews = panel.load_reviews()
+    profile = agent.search_profiles([hit_of(item)], {}, item, item['importance'], reviews=reviews)[0]
+    brief = {'latest': {'hit': hit_of(item), 'data': item, 'importance': item['importance']}}
+    text = agent.step_compose({'symbol': item['symbol'], 'brief': brief, 'review_aware': True, 'review_log': str(log)})
+    db = Mock()
+    db.execute.return_value.fetchall.return_value = [(2,)]  # saved list incomplete: the answer re-reads the day
+    monkeypatch.setattr(agent.duckdb, 'connect', lambda *args, **kwargs: db)
+    monkeypatch.setattr(morning, 'extract_day', lambda day: [item])
+    monkeypatch.setattr(morning, 'enrich', lambda rows: rows)
+    day = agent.tool_morning({'day': DAY, 'review_aware': True, 'review_log': str(log)})
+    assert 'tek okumayla' in day['answer']
+    return profile, text['answer'], day
+
+
+@pytest.mark.parametrize('kind', ['reject', 'reject_on_other_extraction', 'reject_then_confirm', 'confirm'])
+def test_live_paths_inherit_only_a_matching_reject(kind, review_session, monkeypatch):
+    _, items, log, _ = review_session
+    item = unflag(items[0])
+    target = flagged(amount=1.0) if kind == 'reject_on_other_extraction' else item
+    review_state.append_review(log, decision(target, 'confirm' if kind == 'confirm' else 'reject'))
+    if kind == 'reject_then_confirm':
+        review_state.append_review(log, decision(item, 'confirm'))
+    hidden = kind == 'reject'
+    profile, brief, day = live_outputs(item, log, monkeypatch)
+    assert profile['review_status'] == ('rejected' if hidden else 'clean')
+    assert (profile['financial'] is None) == hidden
+    assert profile['snapshot']['version'][1] == profile['review_status']
+    for body in (chat.render_explanations([profile]), brief, day['answer']):
+        assert bool(re.search(r'\(skor 6\)|%75,0', body)) != hidden, body
+    assert day['review_snapshot']['501']['version'][1] == ('rejected' if hidden else 'clean')
+
+
+def test_live_paths_never_inherit_a_confirm(review_session, monkeypatch):
+    _, items, log, _ = review_session
+    item = items[0]  # flagged by the live checks
+    review_state.append_review(log, decision(item))
+    saved = agent.search_profiles([hit_of(item)], {}, reviews=panel.load_reviews())[0]
+    assert saved['review_status'] == 'confirmed' and saved['financial'] is not None
+    profile, brief, day = live_outputs(item, log, monkeypatch)
+    assert profile['review_status'] == 'pending' and profile['financial'] is None
+    for body in (chat.render_explanations([profile]), brief, day['answer']):
+        assert not re.search(r'\(skor 6\)|%75,0', body), body
+
+
+def test_mcp_company_brief_keeps_the_pre_review_text(review_session, monkeypatch):
+    _, items, log, _ = review_session
+    item = unflag(items[0])
+    review_state.append_review(log, decision(item, 'reject'))
+    monkeypatch.setattr(agent, 'answer_reviews', Mock(side_effect=AssertionError('MCP must not read the review log')))
+    brief = {'latest': {'hit': hit_of(item), 'data': item, 'importance': item['importance']}}
+    assert '(skor 6)' in agent.step_compose({'symbol': item['symbol'], 'brief': brief})['answer']
+
+
+@pytest.mark.parametrize('change', ['reject_added', 'reject_replaced_by_confirm'])
+def test_live_history_rechecks_the_inherited_reject(change, review_session):
+    _, items, log, _ = review_session
+    item = unflag(items[0])
+    items.clear()  # no saved counterpart: only the inherited decision can change
+    if change == 'reject_replaced_by_confirm':
+        review_state.append_review(log, decision(item, 'reject'))
+    profiles = agent.search_profiles([hit_of(item)], {}, item, item['importance'], reviews=panel.load_reviews())
+    context = chat.answer_context({'explanations': profiles})
+    assert chat.answer_is_current(context)
+    review_state.append_review(log, decision(flagged(amount=1.0), 'reject'))  # another extraction changes nothing
+    assert chat.answer_is_current(context)
+    review_state.append_review(log, decision(item, 'reject' if change == 'reject_added' else 'confirm'))
+    assert not chat.answer_is_current(context)
+
+
+@pytest.mark.parametrize('change', ['score', 'level', 'ratio', 'reason', 'none', 'pending_score'])
+def test_saved_history_tracks_the_shown_importance(change, review_session):
+    _, items, _, _ = review_session
+    item = items[0] if change == 'pending_score' else unflag(items[0])
+    profiles = agent.search_profiles([hit_of(item)], {}, reviews=panel.load_reviews())
+    context = chat.answer_context({'explanations': profiles})
+    assert chat.answer_is_current(context)
+    rebuilt = json.loads(json.dumps(item))  # same extraction and review status after a rebuild
+    importance = rebuilt['importance']
+    if change in ('score', 'pending_score'):
+        importance['score'] = 5
+    elif change == 'level':
+        importance['level'] = 'medium'
+    elif change == 'ratio':
+        importance['reasons'][0]['ratio'] = 0.5
+    elif change == 'reason':
+        importance['reasons'].pop()
+    items[0] = rebuilt
+    assert review_state.version(rebuilt, {})[:2] == review_state.version(item, {})[:2]
+    # a change in what the answer showed invalidates it; nothing financial is shown while pending
+    assert chat.answer_is_current(context) == (change in ('none', 'pending_score'))
+
+
+@pytest.mark.parametrize('document', [None, '', '  \n', 'Sentetik kaynak. 60.000.000 USD tutarında sözleşme.'])
+def test_review_form_needs_a_readable_source_document(document):
+    html = panel.render_item(flagged(), DAY, {}, document=document)
+    readable = bool(document and document.strip())
+    assert 'KONTROL ET:' in html
+    assert ('action="/review"' in html) == readable and ('name="token"' in html) == readable
+    assert (panel.NO_SOURCE_REVIEW in html) != readable
+
+
+def test_day_page_without_source_shows_no_form_and_post_stays_closed(review_session):
+    client, _, log, documents = review_session
+    fields = review_form(client)
+    documents.clear()
+    page_html = client.get(f'/day/{DAY}').text
+    assert 'action="/review"' not in page_html and panel.NO_SOURCE_REVIEW in page_html
+    assert submit(client, fields).status_code == 503 and not log.exists()

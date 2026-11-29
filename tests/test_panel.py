@@ -107,7 +107,8 @@ def test_panel():
     g = by_desk(items, sectors, {})
     assert list(g) == ['Enerji', 'Savunma', UNASSIGNED]  # ties on look-first broken by name, unassigned last
     assert [i['symbol'] for i in g['Savunma']] == ['AAA', 'CCC']
-    html_out = render_day('2026-11-09', items, sectors, {}, {})
+    documents = {i['news_id']: 'Sentetik kaynak metni.' for i in items}
+    html_out = render_day('2026-11-09', items, sectors, {}, {}, documents=documents)
     assert '<script>' not in html_out and '&lt;script&gt;' in html_out  # escaped
     assert 'href="javascript' not in html_out and 'KAP linki geçersiz' in html_out
     assert '4 bildirim, 3 masa; kontrol gereken 1, kontrol edilen 0.' in html_out
@@ -137,10 +138,11 @@ def test_panel():
             raise AssertionError('bad decision accepted')
         except ValueError:
             pass
-        out = render_day('2026-11-09', items, sectors, {}, rv)
+        out = render_day('2026-11-09', items, sectors, {}, rv, documents=documents)
         assert 'kontrol edilen 1' in out and 'Kontrol edildi: Doğru' in out and 'name="decision"' not in out
         legacy = {'2': [{key: value for key, value in rv['2'][-1].items() if key != 'extraction_id'}]}
-        out = render_day('2026-11-09', items, sectors, {}, legacy)  # a record without its extraction decides nothing
+        # a record without its extraction decides nothing
+        out = render_day('2026-11-09', items, sectors, {}, legacy, documents=documents)
         assert 'kontrol edilen 0' in out and 'Kontrol edildi' not in out and 'name="decision"' in out
         assert 'karar eski çıkarıma ait' in out and 'başka çıkarılan değerlere ait' in out
     assert 'Kayıtlı sabah listesi yok.' in render_index([]) and 'href="/days"' in render_index([])
@@ -374,7 +376,8 @@ def test_panel():
     w_broken = render_day('2026-11-09', items, sectors, {}, {}, watch=[], watch_broken=True)
     assert watchlist.MESSAGES['broken'] in w_broken and 'action="/takip"' not in w_broken
     assert (
-        html_out == render_day('2026-11-09', items, sectors, {}, {}, watch=None) and 'action="/takip"' not in html_out
+        html_out == render_day('2026-11-09', items, sectors, {}, {}, watch=None, documents=documents)
+        and 'action="/takip"' not in html_out
     )
     # watchlist layer on the overview (4c): links to the cards, add/remove forms, empty state, escaping, broken file,
     # byte-identical page without a watchlist; maxlength is only a convenience, the server check decides

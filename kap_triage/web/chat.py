@@ -141,10 +141,13 @@ def answer_is_current(record, *, saved=None, reviews=None):
             else:
                 if current != entry['saved_version']:
                     return False
+                identity, shown = entry['version'][:2]
+                if (shown == 'rejected') != review_state.has_reject(nid, identity, reviews):
+                    return False
                 if entry['cached']:
                     from kap_triage.assistant.agent import cached_review_version
 
-                    if cached_review_version(nid) != entry['version']:
+                    if cached_review_version(nid, reviews) != tuple(entry['version'][:2]):
                         return False
     except (OSError, ValueError, KeyError, TypeError):
         return False

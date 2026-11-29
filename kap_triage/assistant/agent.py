@@ -346,7 +346,8 @@ def tool_morning(state):
         for i in items
     }
     return {
-        'answer': render_assistant_morning(day, items, reviews if saved else {}) + suffix,
+        'answer': render_assistant_morning(day, items, reviews if saved else review_state.live_reviews(items, reviews))
+        + suffix,
         'review_snapshot': snapshot,
     }
 
@@ -554,9 +555,9 @@ ORIGIN_TR = {'domestic': 'yurt içi', 'foreign': 'yurt dışı', 'unknown': 'bel
 _CARDS = {}  # news_id -> extraction, this process only (a repeated question is instant)
 
 
-def cached_review_version(news_id):
+def cached_review_version(news_id, reviews):
     live = _CARDS.get(news_id)
-    return review_state.version({**live, 'news_id': news_id}, {}) if live is not None else None
+    return review_state.live_version({**live, 'news_id': news_id}, reviews)[:2] if live is not None else None
 
 
 def search_profiles(hits, sources, live_card=None, importance=None, *, live_news_id=None, reviews=None):
@@ -594,7 +595,7 @@ def search_profiles(hits, sources, live_card=None, importance=None, *, live_news
             snapshot = review_state.snapshot_entry(
                 data, day, reviews, source='live', saved=saved, cached=live is _CARDS.get(nid),
             )
-            source, applicable = 'live', {}
+            source, applicable = 'live', review_state.live_reviews((data,), reviews)
         elif saved is not None:
             data = saved
             snapshot = review_state.snapshot_entry(saved, day, reviews, source='saved')
@@ -859,8 +860,9 @@ def step_similar(state, brief):
     return similar_earlier(index, latest['hit']['news_id'], k=3)
 
 
-def compose_brief(symbol, brief):
-    """Brief text from the four steps; a failed or empty step becomes one line, the rest still shows."""
+def compose_brief(symbol, brief, reviews=None):
+    """Brief text from the four steps; a failed or empty step becomes one line, the rest still shows.
+    reviews: the decision log for review-aware answers; the live card inherits only a matching reject."""
     from kap_triage.analysis.morning import LEVEL_TR, reaction_text, reason_text, tr_num
     from kap_triage.assistant.names import company_label
 
@@ -873,7 +875,7 @@ def compose_brief(symbol, brief):
     else:
         lines += card_lines(latest['hit'], latest['data'])[1:]
         live = {**(latest['data'] or {}), 'news_id': latest['hit']['news_id'], 'importance': latest.get('importance')}
-        view = review_state.financial_view(live, {})
+        view = review_state.financial_view(live, review_state.live_reviews((live,), reviews or {}))
         if view:
             reasons = view['reasons']
             lines.append(
@@ -927,7 +929,10 @@ def compose_brief(symbol, brief):
 
 def step_compose(state):
     brief = state.get('brief') or {}
-    result = {'answer': (state['note'] + '\n\n' if state.get('note') else '') + compose_brief(state['symbol'], brief)}
+    # The MCP company tool keeps the pre-review output; panel and CLI answers apply matching human rejects.
+    reviews = answer_reviews(state) if state.get('explain') or state.get('review_aware') else {}
+    note = state['note'] + '\n\n' if state.get('note') else ''
+    result = {'answer': note + compose_brief(state['symbol'], brief, reviews)}
     if state.get('explain'):
         from kap_triage.analysis.pipeline import load_rows
 
@@ -942,7 +947,6 @@ def step_compose(state):
                 sources = {str(row[0]): row[4] for row in load_rows(None, [h['news_id'] for h in hits])}
             except duckdb.Error:
                 pass
-        reviews = answer_reviews(state)
         result['explanations'] = search_profiles(hits, sources, reviews=reviews)
         if latest.get('hit'):
             result['explanations'][:0] = search_profiles(

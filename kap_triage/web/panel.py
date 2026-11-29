@@ -428,6 +428,12 @@ def tr_time(at):
     return f'{t.day} {TR_MONTHS[t.month - 1]} {t.year} {t:%H:%M}'
 
 
+NO_SOURCE_REVIEW = (
+    'Kaynak bildirim metni okunamadığı için karar şu an kaydedilemez. '
+    'KAP bildirimini okuyun; kaynak erişilebilir olduğunda sayfayı yenileyip karar verin.'
+)
+
+
 def render_item(item, day, reviews, chart='', source=None, watched=None, back=None, *, document=None):
     from kap_triage.analysis.morning import REVIEW_TR, reaction_text, reason_text
     from kap_triage.assistant.names import company_label
@@ -523,9 +529,8 @@ def render_item(item, day, reviews, chart='', source=None, watched=None, back=No
                 if review
                 else ''
             )
-            out.append(
-                f'<div class="review review-callout" id="r{e(item["news_id"])}"><b>KONTROL ET:</b> {e(codes)}<br>'
-                f'{stale}'
+            # POST /review needs the same readable source document; without it a decision cannot be recorded.
+            form = (
                 f'<form method="post" action="/review">'
                 f'<input type="hidden" name="news_id" value="{e(item["news_id"])}">'
                 f'<input type="hidden" name="day" value="{e(day)}">'
@@ -534,7 +539,13 @@ def render_item(item, day, reviews, chart='', source=None, watched=None, back=No
                 + ''.join(
                     f'<button class="btn-sec" name="decision" value="{k}">{e(v)}</button>' for k, v in DECISIONS.items()
                 )
-                + '</form></div>'
+                + '</form>'
+                if isinstance(document, str) and document.strip()
+                else f'<div class="muted">{e(NO_SOURCE_REVIEW)}</div>'
+            )
+            out.append(
+                f'<div class="review review-callout" id="r{e(item["news_id"])}"><b>KONTROL ET:</b> {e(codes)}<br>'
+                f'{stale}{form}</div>'
             )
     if watched is not None:
         act, lbl = ('remove', 'Takipten çıkar') if watched else ('add', 'Takibe al')

@@ -67,12 +67,28 @@ def history(reviews):
     return (record for records in reviews.values() for record in records)
 
 
-def decision_for(item, reviews):
-    records = reviews.get(str(item['news_id']), ())
-    if not records:
-        return None
-    identity = extraction_id(item)
+def latest_decision(news_id, identity, reviews):
+    records = reviews.get(str(news_id), ())
     return next((r for r in reversed(records) if r.get('extraction_id') == identity), None)
+
+
+def decision_for(item, reviews):
+    return latest_decision(item['news_id'], extraction_id(item), reviews)
+
+
+def has_reject(news_id, identity, reviews):
+    decision = latest_decision(news_id, identity, reviews)
+    return decision is not None and decision['decision'] == 'reject'
+
+
+def live_reviews(items, reviews):
+    """Live extractions inherit a matching human reject, never a human confirm."""
+    inherited = {}
+    for item in items:
+        decision = decision_for(item, reviews)
+        if decision is not None and decision['decision'] == 'reject':
+            inherited[str(item['news_id'])] = [decision]
+    return inherited
 
 
 def status(item, reviews):
@@ -98,10 +114,22 @@ def financial_view(item, reviews):
     }
 
 
+def financial_digest(item, reviews):
+    """Digest of exactly the importance fields a renderer may show (None while hidden)."""
+    view = financial_view(item, reviews)
+    canonical = json.dumps(view, sort_keys=True, ensure_ascii=False, separators=(',', ':'), default=str)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
 def version(item, reviews):
+    """(extraction identity, review status, shown importance); [:2] is the review identity."""
     if item is not None:
-        return extraction_id(item), status(item, reviews)
+        return extraction_id(item), status(item, reviews), financial_digest(item, reviews)
     return None
+
+
+def live_version(item, reviews):
+    return version(item, live_reviews((item,), reviews))
 
 
 def snapshot_entry(item, day, reviews, *, source, saved=None, cached=False):
@@ -109,7 +137,7 @@ def snapshot_entry(item, day, reviews, *, source, saved=None, cached=False):
     return {
         'day': str(day),
         'source': source,
-        'version': version(item, reviews if source == 'saved' else {}),
+        'version': version(item, reviews) if source == 'saved' else live_version(item, reviews),
         'saved_version': version(saved, reviews) if source == 'live' else None,
         'cached': cached,
         'kap_url': item.get('kap_url'),
