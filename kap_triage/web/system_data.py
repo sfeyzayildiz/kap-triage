@@ -31,7 +31,7 @@ PIPELINE_LAYERS = (
         'title': 'Depolama',
         'short': ('DuckDB 4 tablo', 'SQLite + JSONL yerel'),
         'modules': 'collect/schema.sql, settings.py (KAP_DATA_DIR)',
-        'inputs': 'Doğrulanmış ham bildirimler, fiyat serileri, analist kararları, onay kuyruğu',
+        'inputs': 'Toplama kontrolünden (OK) geçen ham bildirimler, fiyat serileri, analist kararları, onay kuyruğu',
         'outputs': 'Yerel dosya sistemi üzerinde yalıtılmış veritabanları ve ekleme-tabanlı günlükler',
         'boundary': 'Ham lisanslı veri yerel dizinde kalır; imajlara gömülmez ve buluta gönderilmez.',
     },
@@ -193,7 +193,7 @@ LINEAGE_CHAIN = (
     ('1. Kaynak anahtarı', 'disclosures.news_id ve kap_url ↔ new_business.url (HTTPS normalizasyonu)'),
     ('2. Çıkarım ve bayraklar', 'morning_<gün>.jsonl satırı: çıkarılan alanlar, needs_review_reasons ve aşama provenance kaydı'),
     ('3. Değişiklik tespiti', 'seals/<gün>.json (tutarsız/metinsiz kanonik özet) + seal_log.jsonl SHA-256 özeti (--verify ile karşılaştırılır; yerel dosya silme/değiştirmeye karşı mutlak değiştirilemezlik garantisi vermez)'),
-    ('4. İnsan kararı izi', 'review_log.jsonl (news_id + day + decision + reasons + zaman damgası) ve panelde /day/<gün>#s<news_id> kaynak bağlantısı'),
+    ('4. İnsan kararı izi', 'review_log.jsonl (news_id + day + decision + reasons + extraction + zaman damgası; extraction = kararın verildiği tutar, para birimi, tür, revizyon, önceki tutar ve süre) ve panelde /day/<gün>#s<news_id> kaynak bağlantısı'),
 )
 
 # 4. Nightly & morning schedule milestones
@@ -327,8 +327,15 @@ VERIFICATION_LEDGER = (
 GOVERNANCE_CONTROLS = (
     {
         'component': 'HITL 1 · Sabah listesi kontrolü (/day/<gün> → /kontroller)',
-        'mechanism': 'POST /review kararları ekleme-tabanlı review_log.jsonl dosyasına yazar; son karar geçerlidir.',
-        'safeguard': 'Çıkarılan tutarı sessizce değiştirmez; DuckDB yazma kilidi tutmaz; yalnızca kontrol listesindeki news_id kabul edilir.',
+        'mechanism': (
+            'POST /review kararları ekleme-tabanlı review_log.jsonl dosyasına, incelenen çıkarımla birlikte yazar; '
+            'son karar yalnız aynı çıkarım için geçerlidir. Değerler değişirse kayıt yeniden kontrol bekler.'
+        ),
+        'safeguard': (
+            'Çıkarılan tutarı sessizce değiştirmez; DuckDB yazma kilidi tutmaz; yalnızca kontrol listesindeki '
+            'news_id kabul edilir. Form, analistin gördüğü çıkarımın özetini taşır; sayfa açıkken değerler '
+            'değiştiyse karar kaydedilmez (409).'
+        ),
     },
     {
         'component': 'HITL 2 · Masa e-posta onayı (/onay · approvals.py + mail_mcp.py)',
@@ -363,6 +370,83 @@ GOVERNANCE_CONTROLS = (
         ),
     },
 )
+
+# 8. Automation boundary: what code does alone, where a person decides, and the published evidence.
+# Every number comes from docs/results.md; mechanism rows say so instead of showing a rate.
+AUTOMATION_BOUNDARY = (
+    {
+        'step': 'Gece toplama',
+        'actor': 'Kod (zamanlayıcı 23:43)',
+        'human': 'Yok. Günde en fazla 1 sağlayıcı çekimi; yalnız OK durumu sabah listesini üretir.',
+        'evidence': 'Mekanizma; toplama başarı oranı ölçülmedi.',
+        'limit': 'PARTIAL veya FAILED durumunda liste yayımlanmaz, yerel uyarı gider.',
+    },
+    {
+        'step': 'Çıkarım ve doğrulama',
+        'actor': 'Yerel LLM (iki okuma) + kod kontrolleri + Matriks çapraz kontrolü + kaynak cümle kontrolü',
+        'human': 'İşaretli kayıt “KONTROL ET” olarak ayrılır. Kod tutarı değiştirmez, yalnız işaret ekler.',
+        'evidence': (
+            'Set C, tek okuma + kod kontrolleri (iki okuma, Matriks çapraz kontrolü ve kaynak cümle kontrolü '
+            'bu sette ölçülmedi): 1/100 sessiz hata (%95 üst sınır %4,7). Set D, canlı hattın katmanları, '
+            'her okuma ayrı: A 11/50, B 10/50 (%20–22). İki okuma uyuşmazlık bayrağıyla (gece listesinde '
+            'benimsenen): A tabanı 11/50, B tabanı 13/50 (python main.py layer-attribution).'
+        ),
+        'limit': 'Set D oranı bir deney ölçümüdür; canlı operasyondaki işaret oranı ölçülmedi.',
+    },
+    {
+        'step': 'Önceliklendirme',
+        'actor': 'Kod (sıralama v2: uzun sözleşme, sonra TL tutarı)',
+        'human': 'Yok. Analist listeyi kendi önceliğiyle okur.',
+        'evidence': 'Yazarın kör “önce bakardım” seçimiyle uyum: AUC 0,877, ilk tercih 11/12 (12 gün).',
+        'limit': 'Fiyat, getiri veya yön tahmini değildir.',
+    },
+    {
+        'step': 'Mühürleme',
+        'actor': 'Kod (SHA-256 özeti + telefon bildirimindeki ilk 16 karakter)',
+        'human': 'Yok.',
+        'evidence': 'İleriye dönük testte 3 mühürlü gün sağlam (INTACT).',
+        'limit': 'Değişiklik tespitidir; yerel dosyaya karşı mutlak değiştirilemezlik garantisi değildir.',
+    },
+    {
+        'step': 'Analist kontrolü (insan onayı 1)',
+        'actor': 'İnsan (panelde gün sayfası)',
+        'human': (
+            '“Doğru (KAP metniyle kontrol ettim)” ya da “Yanlış (çıkarım hatalı)”. Son karar yalnız aynı çıkarım '
+            'için geçerlidir; çıkarılan değerler değişirse kayıt yeniden kontrol bekler.'
+        ),
+        'evidence': 'Yazarın panel kararları: ilk gün 6 işaretin 3’ü gerçek çıkarım hatası; 22 Kas’a kadar 8 kararın 5’i.',
+        'limit': 'Anekdot, küçük örneklem, önceden kural yazılmadı. Analist zaman tasarrufu ölçülmedi.',
+    },
+    {
+        'step': 'Zamanlanmış masa iletimi (n8n, 07:30)',
+        'actor': 'Kod masayı ve metni seçer; n8n yalnız taşır (yerel Mailpit)',
+        'human': 'Bu yolda ayrı onay adımı yok. E-postada tutar veya bildirim metni bulunmaz.',
+        'evidence': '15 gün, 43 kayıt, 33 e-posta: 0 kayıp, 0 tekrar, 0 yanlış masa, 0 tutar sızıntısı.',
+        'limit': 'Masanın doğru alıcı olup olmadığını ölçmez.',
+    },
+    {
+        'step': 'İsteğe bağlı masa e-postası (insan onayı 2)',
+        'actor': 'İnsan onayı → kayıtlı MCP e-posta sunucusu (smtp-mcp 0.2.0)',
+        'human': 'Onayla ya da gerekçeyle reddet. Gün ve masa başına tek nihai karar. LLM ajanı bu araca erişemez.',
+        'evidence': '12 seçilmiş vaka: izin listesi dışı adres 7/7 engellendi, reddedilen 0 gönderim, onaylanan tam 1, tekrar 0.',
+        'limit': 'Testte onay otomatik verildi: mekanizmayı gösterir, insanın dikkatini ve saldırgan kapsamı ölçmez.',
+    },
+)
+
+# How a decision is recorded, read from web/approvals.py and the review log contract.
+APPROVAL_FLOW = {
+    'review': (
+        ('Bekliyor', 'İşaretli kayıt gün sayfasında “KONTROL ET” ile görünür; kaynak cümle ve gerekçe yanındadır.'),
+        ('Karar', 'Analist KAP metnine bakar ve “Doğru” ya da “Yanlış” seçer; isterse gerekçe yazar.'),
+        ('Kayıt', 'news_id, gün, karar, gerekçe ve zaman ekleme-tabanlı günlüğe yazılır. Çıkarılan tutar değişmez.'),
+    ),
+    'mail': (
+        ('Sıra', 'Gün ve masa için tek istek açılır; aynı istek ikinci kez sıraya alınmaz.'),
+        ('Bekleme', 'Akış (LangGraph interrupt) e-posta taslağında durur; taslak tam metniyle gösterilir.'),
+        ('Karar', '“Onayla” ya da “Gerekçeli reddet”. Ret gerekçesi zorunludur.'),
+        ('Denetim', 'Sonuç kaydedilir. Gönderim hatası isteği kapatmaz ve sessizce tekrarlanmaz.'),
+    ),
+}
 
 GOVERNANCE_LIMITS_NOTE = (
     'Bu sayfada listelenen kontroller tanımlı operasyonel ve güvenlik risklerini sınırlar; '

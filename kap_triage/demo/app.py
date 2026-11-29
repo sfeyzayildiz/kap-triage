@@ -8,6 +8,8 @@ Security and operational boundaries:
 - Strict security headers (CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff,
   Referrer-Policy: strict-origin) on every response including errors.
 - __Host-kap_demo_theme cookie with Secure, HttpOnly, SameSite=Strict, Path=/, no Domain.
+  Direct loopback HTTP (local mode only) uses kap_demo_theme_local without Secure, because browsers drop
+  Secure and __Host- cookies on a non-HTTPS origin. Public mode never reads or sets that cookie.
 - Cache-Control: no-store on theme and user-input-dependent responses.
 - Strict input limits: raw query <= 2 KiB, streamed raw body <= 16 KiB, <= 16 form fields,
   kart text <= 1,200 decoded chars; rejects duplicate, unknown, and malformed inputs.
@@ -42,6 +44,7 @@ CSP = (
 HTML_CT = 'text/html; charset=utf-8'
 JSON_CT = 'application/json; charset=utf-8'
 THEME_COOKIE = '__Host-kap_demo_theme'
+LOCAL_THEME_COOKIE = 'kap_demo_theme_local'  # loopback HTTP only
 VALID_THEMES = frozenset({'light', 'dark'})
 
 MAX_QUERY_BYTES = 2 * 1024  # 2 KiB
@@ -67,7 +70,7 @@ _STATIC_REDIRECT_PATHS = frozenset({'/', '/genel', '/days', '/arastirma', '/kart
 _ALLOWED_QUERY_KEYS = {
     '/': frozenset(),
     '/genel': frozenset({'gun', 'sirket', 'onem', 'kontrol', 'fiyat'}),
-    '/days': frozenset(),
+    '/days': frozenset({'gun', 'sirket', 'gorunum', 'sirala'}),
     '/arastirma': frozenset({'senaryo', 'sirket'}),
     '/kart': frozenset({'senaryo'}),
     '/guvenilirlik': frozenset(),
@@ -175,8 +178,8 @@ def _security_headers(content_type: str, *, no_store: bool = False, location: st
     return headers
 
 
-def _read_theme(request: Request) -> tuple[str, bool]:
-    raw = request.cookies.get(THEME_COOKIE)
+def _read_theme(request: Request, cookie_name: str = THEME_COOKIE) -> tuple[str, bool]:
+    raw = request.cookies.get(cookie_name)
     if raw in VALID_THEMES:
         return raw, True
     return 'light', raw is not None
@@ -313,7 +316,7 @@ def create_app(
         no_store: bool = False,
         cookie: str | None = None,
     ) -> Response:
-        theme, has_cookie = _read_theme(request)
+        theme, has_cookie = _read_theme(request, _theme_cookie_name(request))
         must_no_store = no_store or has_cookie or bool(request.scope.get('query_string')) or request.method == 'POST'
         doc = render.render_page(title, body_html, theme=theme, current_path=current_path)
         headers = _security_headers(HTML_CT, no_store=must_no_store, cookie=cookie)
@@ -323,6 +326,17 @@ def create_app(
             status_code=status_code,
             headers=headers,
         )
+
+    def _theme_cookie_name(request: Request) -> str:
+        """The Secure __Host- cookie, except on direct loopback HTTP in local mode (never in public mode)."""
+        local_http = (
+            not public_mode
+            and request.scope.get('scheme') == 'http'
+            and request.headers.get('host', '').partition(':')[0] in _LOCAL_HTTP_HOSTS
+            and request.client is not None
+            and request.client.host in _LOOPBACK_PEERS
+        )
+        return LOCAL_THEME_COOKIE if local_http else THEME_COOKIE
 
     def _error_response(request: Request, status_code: int, message: str) -> Response:
         body = f'<section class="panel-box flag-box"><h1>Hata ({status_code})</h1><p>{escape(message)}</p></section>'
@@ -386,7 +400,7 @@ def create_app(
     @demo_app.get('/')
     async def home(request: Request):
         _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/'])
-        return _html_response(request, 200, 'Ana sayfa', render.render_home(fixture), current_path='/')
+        return _html_response(request, 200, 'Hakkında', render.render_home(fixture), current_path='/')
 
     @demo_app.get('/genel')
     async def overview(request: Request):
@@ -419,12 +433,27 @@ def create_app(
             kontrol=kontrol,
             fiyat=fiyat,
         )
-        return _html_response(request, 200, 'Finansal genel bakış', body, current_path='/genel')
+        return _html_response(request, 200, 'Genel bakış', body, current_path='/genel')
 
     @demo_app.get('/days')
     async def days_list(request: Request):
-        _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/days'])
-        return _html_response(request, 200, 'Sabah listeleri', render.render_days(fixture), current_path='/days')
+        q = _parse_strict_query(request.scope.get('query_string', b''), _ALLOWED_QUERY_KEYS['/days'])
+        selected_day = q.get('gun') or None
+        if selected_day is not None and (not _DAY_RE.match(selected_day) or selected_day not in valid_days):
+            raise _BadInput(400, 'Geçersiz gün filtresi.')
+        symbol = q.get('sirket') or None
+        if symbol is not None:
+            symbol = symbol.strip().upper()
+            if not _SYM_RE.match(symbol) or symbol not in valid_symbols:
+                raise _BadInput(400, 'Geçersiz şirket filtresi.')
+        view = q.get('gorunum') or None
+        if view is not None and view not in render.ARCHIVE_VIEWS:
+            raise _BadInput(400, 'Geçersiz görünüm filtresi.')
+        sort = q.get('sirala') or None
+        if sort is not None and sort not in render.ARCHIVE_SORTS:
+            raise _BadInput(400, 'Geçersiz sıralama.')
+        body = render.render_days(fixture, selected_day=selected_day, symbol=symbol, view=view, sort=sort)
+        return _html_response(request, 200, 'Bildirimler', body, current_path='/days')
 
     @demo_app.get('/day/{day}')
     async def day_detail(request: Request, day: str):
@@ -454,7 +483,7 @@ def create_app(
         if len(konu) > MAX_TOPIC_CHARS:
             raise _BadInput(400, 'Konu filtresi en fazla 80 karakter olabilir.')
         body = render.render_research(fixture, scenario_code=senaryo, symbol=symbol, topic=konu)
-        return _html_response(request, 200, 'Araştırma', body, current_path='/arastirma')
+        return _html_response(request, 200, 'Şirket araştırması', body, current_path='/arastirma')
 
     @demo_app.get('/arastirma')
     async def research_page(request: Request):
@@ -480,7 +509,7 @@ def create_app(
             matched = fixture.scenario_by_code[senaryo]
             text = matched['text']
         body = render.render_kart(fixture, text=text, matched=matched)
-        return _html_response(request, 200, 'Bildirim kartı', body, current_path='/kart')
+        return _html_response(request, 200, 'Metin analizi', body, current_path='/kart')
 
     @demo_app.post('/kart')
     async def kart_post(request: Request):
@@ -496,7 +525,7 @@ def create_app(
             raise _BadInput(400, 'Bildirim metni boş olamaz.')
         matched = fixture.scenario_by_norm_text.get(norm)
         body = render.render_kart(fixture, text=text, matched=matched, not_found=(matched is None))
-        return _html_response(request, 200, 'Bildirim kartı', body, current_path='/kart', no_store=True)
+        return _html_response(request, 200, 'Metin analizi', body, current_path='/kart', no_store=True)
 
     @demo_app.post('/tema')
     async def theme_post(request: Request):
@@ -506,7 +535,10 @@ def create_app(
         if chosen not in VALID_THEMES:
             raise _BadInput(400, 'Tema yalnızca light veya dark olabilir.')
         location = _safe_redirect_target(form.get('next'), valid_days)
-        cookie = f'{THEME_COOKIE}={chosen}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict'
+        if _theme_cookie_name(request) == LOCAL_THEME_COOKIE:
+            cookie = f'{LOCAL_THEME_COOKIE}={chosen}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict'
+        else:
+            cookie = f'{THEME_COOKIE}={chosen}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict'
         return Response(
             b'',
             status_code=303,
@@ -519,7 +551,7 @@ def create_app(
         return _html_response(
             request,
             200,
-            'Güvenilirlik ve Deneyler',
+            'Analizin arkasında',
             render.render_reliability_page(fixture),
             current_path='/guvenilirlik',
         )
@@ -530,7 +562,7 @@ def create_app(
         return _html_response(
             request,
             200,
-            'Sistem Özeti',
+            'Sistem ve onay',
             render.render_system_summary(fixture),
             current_path='/sistem',
         )

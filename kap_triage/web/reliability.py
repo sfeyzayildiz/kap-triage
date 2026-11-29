@@ -40,6 +40,7 @@ TILES = [
 W, LABEL, ROW, BAR = 640, 230, 30, 14
 MISSING_AGG = 'Toplu sayım mevcut değil'
 UNDEFINED = 'Tanımsız'
+NO_BOUND_DEV = 'güven sınırı yok (geliştirme seti)'
 
 
 def upper95(k, n):
@@ -203,7 +204,7 @@ def _card_shell(num, title, sample_badge, body_html, summary_text, meta_text, de
 # --- Section 1: LLM vs Regex -------------------------------------------------
 
 
-def render_llm_vs_regex(data=None):
+def render_llm_vs_regex(data=None, num='01'):
     data = data or RD.LLM_VS_REGEX
     series = data['series']
     left, right_pad, width, vmax = 248, 72, 620, 30
@@ -262,7 +263,7 @@ def render_llm_vs_regex(data=None):
         extra_html=f'<p class="rr-note">Koşul: {e(data["policy"])}. Kaynak: {e(data["source"])}.</p>',
     )
     return _card_shell(
-        '01',
+        num,
         'LLM ve Regex karşılaştırması',
         'Set C · n=100',
         f'<figure class="rr-fig">{"".join(svg)}</figure>',
@@ -272,10 +273,10 @@ def render_llm_vs_regex(data=None):
     )
 
 
-# --- Section 2: Set A, B, C silent error rates + Clopper-Pearson upper95 -----
+# --- Section 2: Set A, B, C silent error rates + Clopper-Pearson upper95 (B, C) -
 
 
-def render_silent_error_sets(data=None):
+def render_silent_error_sets(data=None, num='02'):
     data = data or RD.SILENT_ERROR_SETS
     series = data['series']
     left, right_pad, width, vmax = 248, 128, 620, 12.0
@@ -290,23 +291,31 @@ def render_silent_error_sets(data=None):
         )
     svg.append(
         f'<text x="{x_of(6, vmax, left, right_pad, width):.1f}" y="{h - 4}" text-anchor="middle" class="rr-axis">'
-        'Gözlenen sessiz hata oranı (nokta) ve tek taraflı %95 üst sınır (çizgi)</text>'
+        'Gözlenen sessiz hata oranı (nokta) ve held-out setlerde tek taraflı %95 üst sınır (çizgi)</text>'
     )
     table_rows = []
     for i, item in enumerate(series):
         k, n, hi = item['k'], item['n'], item['highlight']
+        bounded = item.get('bound', True)  # False: development set, the point only
         rate = (k / n * 100) if n else None
-        ub = upper95(k, n)
+        ub = upper95(k, n) if bounded else None
         ub_pct = ub * 100 if ub is not None else None
         yy = 22 + i * row_h
         colour = 'var(--accent)' if hi else 'var(--muted)'
+        bound_text = f'%95 üst sınır {pct(ub)}' if bounded else NO_BOUND_DEV
         svg.append(
-            f'<g><title>{e(item["label"])}: {k}/{n}, %95 üst sınır {pct(ub)} ({e(item["decision"])})</title>'
+            f'<g><title>{e(item["label"])}: {k}/{n}, {e(bound_text)} ({e(item["decision"])})</title>'
             f'<text x="{left - 10}" y="{yy - 1}" text-anchor="end" class="rr-lbl{" rr-strong" if hi else ""}">'
             f'{e(item["label"])}</text>'
             f'<text x="{left - 10}" y="{yy + 13}" text-anchor="end" class="rr-sub">{e(item["decision"])}</text>'
         )
-        if rate is not None and ub_pct is not None:
+        if rate is not None and not bounded:
+            x0 = x_of(rate, vmax, left, right_pad, width)
+            svg.append(
+                f'<circle cx="{x0:.1f}" cy="{yy + 3}" r="5" fill="{colour}"/>'
+                f'<text x="{x0 + 12:.1f}" y="{yy + 7}" class="rr-val">{k}/{n} · {e(NO_BOUND_DEV)}</text>'
+            )
+        elif rate is not None and ub_pct is not None:
             x0 = x_of(rate, vmax, left, right_pad, width)
             x1 = x_of(ub_pct, vmax, left, right_pad, width)
             svg.append(
@@ -318,7 +327,14 @@ def render_silent_error_sets(data=None):
             )
         svg.append('</g>')
         table_rows.append(
-            (item['label'], f'{k}/{n}', pct(k / n) if n else UNDEFINED, pct(ub), item['decision'], item['reference'])
+            (
+                item['label'],
+                f'{k}/{n}',
+                pct(k / n) if n else UNDEFINED,
+                pct(ub) if bounded else 'Uygulanmaz',
+                item['decision'],
+                item['reference'],
+            )
         )
     svg.append('</svg>')
 
@@ -328,12 +344,12 @@ def render_silent_error_sets(data=None):
         extra_html=f'<p class="rr-note">Yöntem: {e(data["policy"])}. Kaynak: {e(data["source"])}.</p>',
     )
     return _card_shell(
-        '02',
+        num,
         'Set A, B ve C sessiz hata oranları',
         'Her set n=100 · bağımsız noktalar',
         f'<figure class="rr-fig">{"".join(svg)}</figure>',
         data['limitation'],
-        f'Clopper–Pearson tek taraflı %95 · Setler arası çizgi yok · Kaynak: {data["source"]}',
+        f'Clopper–Pearson tek taraflı %95, yalnız Set B ve C · Setler arası çizgi yok · Kaynak: {data["source"]}',
         details,
     )
 
@@ -341,7 +357,7 @@ def render_silent_error_sets(data=None):
 # --- Section 3: Set C error x review matrix ----------------------------------
 
 
-def render_set_c_matrix(data=None):
+def render_set_c_matrix(data=None, num='03'):
     data = data or RD.SET_C_MATRIX
     n = data.get('n')
     fe = data.get('flagged_errors')
@@ -385,7 +401,7 @@ def render_set_c_matrix(data=None):
         extra_html=f'<p class="rr-note">Koşul: {e(data["policy"])}. Eksik toplu hücreler sıfır yerine “{MISSING_AGG}” olarak gösterilir.</p>',
     )
     return _card_shell(
-        '03',
+        num,
         'Set C hata ve inceleme matrisi',
         f'Set C · n={cell(n)}',
         matrix_html,
@@ -470,7 +486,7 @@ def _risk_coverage_svg(points, title, x_min, x_max, y_max):
     return ''.join(svg)
 
 
-def render_risk_coverage(data=None):
+def render_risk_coverage(data=None, num='04'):
     data = data or RD.RISK_COVERAGE
     svg_c = _risk_coverage_svg(data['set_c_measured'], 'Set C (n=100 · ölçülmüş seviyeler)', 80, 100, 4.0)
     svg_d = _risk_coverage_svg(data['set_d_measured'], 'Set D (n=50 · ölçülmüş tek okumalar)', 70, 90, 4.0)
@@ -507,7 +523,7 @@ def render_risk_coverage(data=None):
         ),
     )
     return _card_shell(
-        '04',
+        num,
         'Risk–Coverage · Kapsama ve otomatik geçiş riski',
         'Set C (n=100) & Set D (n=50) · ayrı paneller',
         charts,
@@ -520,7 +536,7 @@ def render_risk_coverage(data=None):
 # --- Section 5: Financial ranking (AUC + Day's top pick) ---------------------
 
 
-def render_financial_ranking(data=None):
+def render_financial_ranking(data=None, num='05'):
     data = data or RD.FINANCIAL_RANKING
     r2 = data['round2']
     row_h, top = 40, 26
@@ -602,7 +618,7 @@ def render_financial_ranking(data=None):
         extra_html=f'<p class="rr-note">{e(data["policy"])}. Kaynak: {e(data["source"])}.</p>',
     )
     return _card_shell(
-        '05',
+        num,
         'Finansal sıralama · AUC ve günün ilk tercihi',
         '2. tur: 12 yeni gün · 52 bildirim · 53 çift',
         body,
@@ -616,7 +632,7 @@ def render_financial_ranking(data=None):
 # --- Section 6: RAG retrieval & reranking (Hit@1/3/5) ------------------------
 
 
-def render_rag_retrieval(data=None):
+def render_rag_retrieval(data=None, num='06'):
     data = data or RD.RAG_RETRIEVAL
     pairs = data['set_d_paired']
     width, height = 460, 240
@@ -696,7 +712,7 @@ def render_rag_retrieval(data=None):
         extra_html=f'<p class="rr-note">{e(data["policy"])}. Kaynak: {e(data["source"])}.</p>',
     )
     return _card_shell(
-        '06',
+        num,
         'RAG ve yeniden sıralama · Hit@1/3/5',
         'Set D · n=20 (Set C n=48 tabloda)',
         f'<figure class="rr-fig">{"".join(svg)}{legend}</figure>',
@@ -709,7 +725,7 @@ def render_rag_retrieval(data=None):
 # --- Section 7: Prompt injection defence -------------------------------------
 
 
-def render_prompt_injection(data=None):
+def render_prompt_injection(data=None, num='07'):
     data = data or RD.PROMPT_INJECTION
     paired_rows = [(s['label'], s['before'], s['after'], s['n'], s['decision']) for s in data['series']]
     svg = paired(paired_rows)
@@ -738,7 +754,7 @@ def render_prompt_injection(data=None):
         extra_html=f'<p class="rr-note">{e(ef["note"])}: {ef["k"]}/{ef["n"]}. Kaynak: {e(data["source"])}.</p>',
     )
     return _card_shell(
-        '07',
+        num,
         'Prompt injection savunması (tutar saldırısı)',
         'Mühürlü gruplar · n=20 / n=20 / n=18',
         f'<figure class="rr-fig">{svg}</figure>{callout}',
@@ -881,7 +897,7 @@ def _leave_one_out_rows(view, label_prefix):
     return rows
 
 
-def render_layer_attribution(data=None):
+def render_layer_attribution(data=None, num='08'):
     data = data or RD.LAYER_ATTRIBUTION
     set_d_order = (
         "model's own flag",
@@ -947,7 +963,7 @@ def render_layer_attribution(data=None):
         summary='Vaka başına kayıtlı inceleme kaynağı çokluğu',
     )
     return _card_shell(
-        '08',
+        num,
         'Katman katkısı ve örtüşme',
         'Set D (n=50) & Set C (n=100) · gözlemsel atıf',
         visual,
@@ -1008,7 +1024,7 @@ def _set_d_panel_svg(group):
     )
 
 
-def render_set_d_ab_ru(data=None):
+def render_set_d_ab_ru(data=None, num='09'):
     data = data or RD.SET_D_AB_RU
     panels = ''.join(_set_d_panel_svg(g) for g in data['groups'])
     tr = data['two_read_summary']
@@ -1016,7 +1032,7 @@ def render_set_d_ab_ru(data=None):
         '<div class="rr-stat-strip">'
         f'<div><small>A / B anlaşmazlık</small><b>{e(tr["disagree"])}</b></div>'
         f'<div><small>Okuma A üzerine yeni işaret</small><b>{e(tr["new_flags_over_a"])}</b></div>'
-        f'<div><small>Okuma B sessiz hatasını yakalama</small><b>{e(tr["b_silent_caught"])}</b></div>'
+        f'<div><small>İkincil rapor: B tabanlı yakalama</small><b>{e(tr["b_silent_caught"])}</b></div>'
         '</div>'
     )
     rows = []
@@ -1041,7 +1057,7 @@ def render_set_d_ab_ru(data=None):
         extra_html=f'<p class="rr-note">{e(tr["note"])} İki okuma 100 bağımsız gözlem gibi birleştirilmez.</p>',
     )
     return _card_shell(
-        '09',
+        num,
         'Set D · A/B okumaları ve R/U alt grupları',
         'Tümü n=50 · R n=38 · U n=12 · aynı ölçek (0–%30)',
         f'<div class="rr-grid3">{panels}</div>{strip}',
@@ -1073,7 +1089,7 @@ def render_failed_experiments():
     )
 
 
-def render_methodology():
+def render_methodology(system_link_label='Veri Yönetimi ve Sistem Doğrulaması'):
     items = ''.join(
         f'<div class="rr-method-item"><h4>{e(title)}</h4><p>{e(desc)}</p></div>'
         for title, desc in RD.METHODOLOGY_ITEMS
@@ -1092,9 +1108,117 @@ def render_methodology():
         '<thead><tr><th>Başlık</th><th>Durum</th></tr></thead>'
         f'<tbody>{nm_rows}</tbody></table></div>'
         '<p class="rr-note">Veri toplama sağlığı, depolama şemaları, model provenance sözleşmesi ve geçmiş '
-        'CI/Docker doğrulama kayıtları için <a href="/sistem">Veri Yönetimi ve Sistem Doğrulaması →</a></p>'
+        f'CI/Docker doğrulama kayıtları için <a href="/sistem">{e(system_link_label)} →</a></p>'
         '</article>'
     )
+
+
+# --- Experiment identity cards (demo report) ---------------------------------
+
+
+def render_experiment_card(card, index, total):
+    """One experiment with the same ten fields as every other card (RD.EXPERIMENT_FIELDS)."""
+    anchor = card['anchor']
+    facts = ''.join(f'<div><dt>{e(label)}</dt><dd>{e(value)}</dd></div>' for label, value in card['facts'])
+    method_fields, visible_fields = [], []
+    for i, (key, label) in enumerate(RD.EXPERIMENT_FIELDS, start=1):
+        if key == 'conclusion':
+            body = (
+                f'<div class="rr-can"><b>Söylenebilir</b><p>{e(card["can"])}</p></div>'
+                f'<div class="rr-cannot"><b>Söylenemez</b><p>{e(card["cannot"])}</p></div>'
+            )
+            cls = 'rr-exp-field rr-exp-concl'
+        else:
+            body = e(card[key])
+            cls = 'rr-exp-field rr-exp-key' if key in ('result', 'uncertainty') else 'rr-exp-field'
+        field = f'<div class="{cls}"><dt><span>{i:02d}</span>{e(label)}</dt><dd>{body}</dd></div>'
+        # Fields 01-07 describe how the experiment was run; 08-10 (result, uncertainty, limits) stay visible.
+        (visible_fields if key in ('result', 'uncertainty', 'conclusion') else method_fields).append(field)
+    tone = 'st-ok' if card['decision_tone'] == 'ok' else 'st-unav'
+    return (
+        f'<article class="rr-card rr-wide rr-exp" aria-labelledby="exp-{e(anchor)}">'
+        '<div class="rr-head">'
+        f'<div><span class="rr-num">DENEY {index} / {total}</span><h3 id="exp-{e(anchor)}">{e(card["title"])}</h3></div>'
+        f'<span class="rr-st {tone}">Karar: {e(card["decision"])}</span></div>'
+        f'<p class="rr-exp-lead"><b>Günlük işte anlamı:</b> {e(card["analyst"])}</p>'
+        f'<dl class="rr-exp-facts">{facts}</dl>'
+        '<details class="rr-details rr-exp-method"><summary>Yöntem ayrıntıları: neden, nasıl, alternatifler, set, '
+        'n, karşılaştırma tabanı, kriterin yazıldığı tarih (01–07)</summary>'
+        f'<dl class="rr-exp-fields">{"".join(method_fields)}</dl></details>'
+        f'<dl class="rr-exp-fields">{"".join(visible_fields)}</dl>'
+        f'<p class="rr-meta">Teknik karar kodu: <code>{e(card["decision_code"])}</code> · '
+        f'{e(card["decision_meaning"])}</p>'
+        f'<p class="rr-meta">Kural belgesi: <code>{e(card["rule"])}</code> · Sayıların kaynağı: '
+        '<code>docs/results.md</code> ve <code>docs/metrics_faq.md</code></p>'
+        '</article>'
+    )
+
+
+def render_demo_report(nav=''):
+    """Demo /guvenilirlik: experiment cards first, then the measured charts as evidence.
+
+    Order: extraction, review load, security, search, financial ordering, forward test,
+    rejected approaches, method and limits. Figures are numbered in reading order.
+    """
+    ub_c = pct(upper95(1, 100))
+    hero_cards = ''.join(
+        f'<a class="rr-kpi" href="{e(c["href"])}">'
+        f'<span class="rr-kpi-val">{e(c["value"])}</span>'
+        f'<span class="rr-kpi-lbl">{e(c["label"])}</span>'
+        f'<span class="rr-kpi-det">{e(c["detail"].format(ub_c=ub_c))}</span>'
+        f'<span class="rr-kpi-cta">{e(c["cta"])}</span></a>'
+        for c in RD.HEADLINE_CARDS
+    )
+    jumps = ''.join(f'<a class="rr-jump" href="{e(href)}">{e(label)}</a>' for href, label in RD.DEMO_REPORT_SECTIONS)
+    total = len(RD.EXPERIMENT_CARDS)
+    card = {c['anchor']: render_experiment_card(c, i, total) for i, c in enumerate(RD.EXPERIMENT_CARDS, start=1)}
+
+    def section(anchor, heading, *parts):
+        return f'<section class="rr-sec" id="{anchor}"><h2>{e(heading)}</h2>{"".join(parts)}</section>'
+
+    def evidence(*cards_html):
+        return '<h4 class="rr-evidence-title">Ölçüm grafikleri ve tablolar</h4>' + ''.join(cards_html)
+
+    def solo(card_html):
+        return f'<div class="rr-solo">{card_html}</div>'
+
+    parts = [
+        nav,
+        '<div class="research-report">',
+        '<header class="rr-hero">',
+        '<div class="rr-eyebrow">ANALİZİN ARKASINDA · DENEYLER, İSTATİSTİKLER VE SINIRLAR</div>',
+        '<h1>Analizin arkasında</h1>',
+        '<p class="rr-lead">Her deney aynı 10 soruyla anlatılır: neden ölçtük, nasıl ölçtük, neyi denedik, seti '
+        'nasıl kurduk, n neden bu, neyle karşılaştırdık, kriteri ne zaman yazdık, ne çıktı, ne kadar belirsiz ve '
+        'bundan ne söylenebilir. Ölçülmüş deney sonuçları bu demodaki sentetik bildirimlerden ayrıdır ve canlı '
+        'ölçüm değildir.</p>',
+        f'<div class="rr-kpi-grid">{hero_cards}</div>',
+        f'<nav class="rr-jumps" aria-label="Rapor bölümleri">{jumps}</nav>',
+        '</header>',
+        section(
+            'cikarim', 'Çıkarım', card['cikarim'],
+            evidence(f'<div class="rr-grid2">{render_llm_vs_regex(num="01")}{render_silent_error_sets(num="02")}</div>'),
+        ),
+        section(
+            'inceleme-yuku', 'İnceleme yükü ve katman atfı', card['inceleme-yuku'],
+            evidence(
+                f'<div class="rr-grid2">{render_set_c_matrix(num="03")}{render_risk_coverage(num="04")}</div>',
+                render_layer_attribution(num='05'),
+                render_set_d_ab_ru(num='06'),
+            ),
+        ),
+        section('guvenlik', 'Güvenlik', card['guvenlik'], evidence(solo(render_prompt_injection(num='07')))),
+        section('arama', 'Arama', card['arama'], evidence(solo(render_rag_retrieval(num='08')))),
+        section(
+            'finansal-siralama', 'Finansal sıralama', card['finansal-siralama'],
+            evidence(render_financial_ranking(num='09')),
+        ),
+        section('ileri-test', 'İleriye dönük test', card['ileri-test']),
+        section('benimsenmeyen', 'Benimsenmeyen denemeler', render_failed_experiments()),
+        section('yontem-sinirlar', 'Yöntem ve sınırlar', render_methodology(system_link_label='Sistem ve onay')),
+        '</div>',
+    ]
+    return ''.join(parts)
 
 
 # --- Main page renderer ------------------------------------------------------
@@ -1244,5 +1368,28 @@ table.t{border-collapse:collapse;margin:6px 0;width:100%}table.t td,table.t th{b
 .research-report .rr-method-item{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:12px}
 .research-report .rr-method-item h4{margin:0 0 4px;font-size:.93rem}
 .research-report .rr-method-item p{margin:0;font-size:.86rem;color:var(--muted);line-height:1.45}
+.research-report .rr-exp{border-top:3px solid var(--accent)}
+.research-report .rr-exp-lead{margin:0 0 12px;font-size:.95rem;line-height:1.5;max-width:90ch}
+.research-report .rr-exp-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.research-report .rr-exp-facts>div{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-width:0}
+.research-report .rr-exp-facts dt{font-size:.76rem;color:var(--muted);font-weight:600}
+.research-report .rr-exp-facts dd{margin:2px 0 0;font-size:1.15rem;font-weight:720;font-variant-numeric:tabular-nums}
+.research-report .rr-exp-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px;margin:0}
+.research-report .rr-exp-field{padding:9px 0;border-top:1px solid var(--line);min-width:0}
+.research-report .rr-exp-field dt{font-size:.8rem;font-weight:700;color:var(--ink);margin-bottom:3px}
+.research-report .rr-exp-field dt span{display:inline-block;min-width:1.9em;color:var(--accent);font-variant-numeric:tabular-nums}
+.research-report .rr-exp-field dd{margin:0;font-size:.88rem;line-height:1.5;color:var(--muted)}
+.research-report .rr-exp-key dd{color:var(--ink)}
+.research-report .rr-exp-concl{grid-column:1/-1}
+.research-report .rr-exp-method{margin:0 0 6px}
+.research-report .rr-exp-method>.rr-exp-fields{margin-top:6px}
+.research-report .rr-exp-concl dd{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:4px}
+.research-report .rr-can,.research-report .rr-cannot{border:1px solid var(--line);border-left:3px solid var(--green);border-radius:6px;padding:9px 12px;background:var(--tint-green);color:var(--ink)}
+.research-report .rr-cannot{border-left-color:var(--amber);background:var(--tint-amber)}
+.research-report .rr-can b,.research-report .rr-cannot b{font-size:.8rem}
+.research-report .rr-can p,.research-report .rr-cannot p{margin:3px 0 0;font-size:.88rem;line-height:1.5}
+.research-report .rr-evidence-title{margin:4px 0 10px;font-size:.84rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.research-report .rr-solo{max-width:760px;margin-bottom:var(--rr-gap)}
+@media (max-width:960px){.research-report .rr-exp-fields,.research-report .rr-exp-concl dd{grid-template-columns:1fr}.research-report .rr-exp-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:960px){.research-report .rr-grid2,.research-report .rr-grid3,.research-report .rr-attr-split,.research-report .rr-subgrid,.research-report .rr-method-grid{grid-template-columns:1fr}}
 @media (max-width:760px){.research-report .rr-kpi-grid{grid-template-columns:1fr}}"""

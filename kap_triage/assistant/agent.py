@@ -33,6 +33,7 @@ from typing import Literal, Optional, TypedDict
 import duckdb
 from pydantic import BaseModel, ValidationError
 
+from kap_triage import review_state
 from kap_triage.settings import settings
 
 # no tracing, quiet model libraries: set before LangGraph is imported
@@ -104,6 +105,9 @@ class State(TypedDict, total=False):
     period: Optional[list]
     answer: str
     explain: bool
+    review_aware: bool
+    review_log: str
+    review_snapshot: dict
     explanations: list[dict]
     brief: dict
     steps: dict
@@ -326,13 +330,71 @@ def tool_morning(state):
             render(str(day), [])
             + '\nNot: Bu gün için kayıtlı sabah listesi bulunamadı (eksik liste; doğrulanmış boş gün değil).\n'
         )
-    if items is None or len(items) != n:  # missing, or saved before that night's collection: built for this answer only
+    saved = items is not None and len(items) == n
+    previous = {str(i['news_id']): i for i in items or ()} if not saved else {}
+    if not saved:
         items = enrich(extract_day(day))
-        return (
-            render(str(day), items)
-            + '\nBu liste bu cevap için tek okumayla hazırlandı; gece listesi (iki okuma) değildir.\n'
+    suffix = '' if saved else '\nBu liste bu cevap için tek okumayla hazırlandı; gece listesi (iki okuma) değildir.\n'
+    # The MCP morning tool uses the pre-review output; panel and CLI answers opt into review-aware rendering.
+    if not (state.get('explain') or state.get('review_aware')):
+        return render(str(day), items) + suffix
+    reviews = answer_reviews(state)
+    snapshot = {
+        str(i['news_id']): review_state.snapshot_entry(
+            i, day, reviews, source='saved' if saved else 'live', saved=previous.get(str(i['news_id'])),
         )
-    return render(str(day), items)
+        for i in items
+    }
+    return {
+        'answer': render_assistant_morning(day, items, reviews if saved else {}) + suffix,
+        'review_snapshot': snapshot,
+    }
+
+
+def answer_reviews(state):
+    return review_state.load_reviews(state.get('review_log') or settings.path('review_log.jsonl'))
+
+
+def render_assistant_morning(day, items, reviews):
+    from kap_triage.analysis.morning import LEVEL_TR, priority, reaction_text, reason_text, tr_num
+    from kap_triage.analysis.review import REVIEW_TR
+    from kap_triage.assistant.names import company_label
+
+    lines = [f'# Sabah listesi: {day}', '', f'{len(items)} bildirim.']
+    for n, item in enumerate(sorted(items, key=priority), 1):
+        view = review_state.financial_view(item, reviews)
+        status = review_state.status(item, reviews)
+        lines.extend(('', f'## {n}. {company_label(item["symbol"])}', f'- KAP: {item["kap_url"]}'))
+        if item.get('amount') is not None:
+            lines.append(f'- Kayıtlı tutar: {tr_num(item["amount"], 0)} {item.get("currency") or ""}'.rstrip())
+        if item.get('subject'):
+            lines.append(f'- Konu: {item["subject"]}')
+        if view is not None:
+            lines.append(f'- Önem: {LEVEL_TR[view["level"]]} (skor {view["score"]})')
+            if view['reasons']:
+                lines.append('- Neden: ' + '; '.join(reason_text(reason) for reason in view['reasons']))
+        if status == 'pending':
+            codes = '; '.join(REVIEW_TR.get(code, code) for code in review_state.review_reasons(item))
+            lines.append(f'- KONTROL ET: {codes}')
+        elif status == 'rejected':
+            lines.append('- Analist çıkarımı hatalı buldu.')
+        if item.get('reaction'):
+            lines.append('- Fiyat: ' + reaction_text(item['reaction']))
+        history = item.get('history')
+        if history is not None:
+            history_line = f'- Geçmiş: son 12 ayda {history["n"]} bildirim'
+            if history['n_updates']:
+                history_line += f', {history["n_updates"]} güncelleme/düzeltme'
+            if history['last']:
+                history_line += f', sonuncusu {history["last"]}'
+            lines.append(history_line)
+        for similar in item.get('similar', ()):
+            lines.append(
+                f'- Benzer eski bildirim: {similar["published_at"][:10]} '
+                f'(benzerlik {tr_num(similar["score"], 2)}) {similar["kap_url"]}'
+            )
+    lines.extend(('', 'Önem sıralaması tahmin değildir. Karar öncesi KAP metnini okuyun.'))
+    return '\n'.join(lines) + '\n'
 
 
 def tool_company(state):
@@ -470,7 +532,10 @@ def tool_search(state):
         'ilk sırada 17/20. KAP metnini okuyarak doğrulayın.'
     )
     answer = '\n'.join(lines) + '\n'
-    return {'answer': answer, 'explanations': search_profiles(hits, sources)} if sources is not None else answer
+    return (
+        {'answer': answer, 'explanations': search_profiles(hits, sources, reviews=answer_reviews(state))}
+        if sources is not None else answer
+    )
 
 
 NO_INDEX = (
@@ -489,12 +554,17 @@ ORIGIN_TR = {'domestic': 'yurt içi', 'foreign': 'yurt dışı', 'unknown': 'bel
 _CARDS = {}  # news_id -> extraction, this process only (a repeated question is instant)
 
 
-def search_profiles(hits, sources, live_card=None, importance=None, *, live_news_id=None):
+def cached_review_version(news_id):
+    live = _CARDS.get(news_id)
+    return review_state.version({**live, 'news_id': news_id}, {}) if live is not None else None
+
+
+def search_profiles(hits, sources, live_card=None, importance=None, *, live_news_id=None, reviews=None):
     """Attach display evidence from the returned hits and saved lists, without another inference."""
     if not hits:
         return []
     from kap_triage.analysis.defence import source_sentence
-    from kap_triage.analysis.morning import load_saved, reason_text
+    from kap_triage.analysis.morning import load_saved
     from kap_triage.analysis.review import check_statuses, source_preview
 
     card_id = (
@@ -506,6 +576,7 @@ def search_profiles(hits, sources, live_card=None, importance=None, *, live_news
             else None
         )
     )
+    reviews = answer_reviews({}) if reviews is None else reviews
     days, profiles = {}, []
     for hit in hits:
         nid = str(hit['news_id'])
@@ -515,15 +586,21 @@ def search_profiles(hits, sources, live_card=None, importance=None, *, live_news
                 days[day] = {str(item['news_id']): item for item in load_saved(date.fromisoformat(day)) or []}
             except (OSError, ValueError, KeyError, TypeError):
                 days[day] = {}
-        saved = days[day].get(nid) or {}
-        saved_imp = saved.get('importance') or {}
+        saved = days[day].get(nid)
         is_live = (nid == card_id) if card_id is not None else (not profiles)
         live = live_card if is_live else None
-        data = live if live is not None else saved
-        live_importance = importance if is_live else None
-        imp = live_importance or saved_imp
-        financial_reasons = [reason_text(reason) for reason in imp.get('reasons') or ()]
-        verification = {**saved_imp, **saved} if live is None else live
+        if live is not None:
+            data = {**live, 'news_id': nid, 'kap_url': hit.get('kap_url'), 'importance': importance}
+            snapshot = review_state.snapshot_entry(
+                data, day, reviews, source='live', saved=saved, cached=live is _CARDS.get(nid),
+            )
+            source, applicable = 'live', {}
+        elif saved is not None:
+            data = saved
+            snapshot = review_state.snapshot_entry(saved, day, reviews, source='saved')
+            source, applicable = 'saved', reviews
+        else:
+            data, snapshot, source, applicable = {}, None, None, {}
         raw = sources.get(nid)
         evidence = data.get('source_sentence')
         if 'source_sentence' not in data and raw and data.get('amount') is not None:
@@ -531,19 +608,23 @@ def search_profiles(hits, sources, live_card=None, importance=None, *, live_news
                 evidence = source_sentence(raw, data['amount'])[0]
             except (TypeError, ValueError):
                 pass
+        flagged = review_state.needs_review(data) if snapshot else None
+        reasons = review_state.review_reasons(data)
+        checks = data.get('checks') or check_statuses({**data, 'needs_review': flagged, 'needs_review_reasons': reasons})
         profiles.append(
             {
                 **hit,
                 'source_preview': data.get('source_preview') or source_preview(raw),
                 'evidence': evidence,
-                'importance': imp,
-                'importance_reasons': financial_reasons,
-                'importance_saved': bool(imp) and not live_importance,
-                'checks': verification.get('checks') or check_statuses(verification),
-                'verification_origin': 'Bildirim kartı' if live is not None else 'Sabah listesi' if saved else None,
-                'needs_review': verification.get('needs_review'),
-                'reasons': verification.get('needs_review_reasons') or [],
-                'saved_flagged': saved_imp.get('needs_review', saved.get('needs_review', False)),
+                'financial': review_state.financial_view(data, applicable) if snapshot else None,
+                'review_status': snapshot['version'][1] if snapshot else None,
+                'extraction_id': snapshot['version'][0] if snapshot else None,
+                'source': source,
+                'snapshot': snapshot,
+                'checks': checks,
+                'verification_origin': {'live': 'Bildirim kartı', 'saved': 'Sabah listesi'}.get(source),
+                'needs_review': flagged,
+                'reasons': reasons,
             }
         )
     return profiles
@@ -675,7 +756,9 @@ def tool_detail(state):
     live_news_id = result['hits'][0]['news_id'] if result['hits'] else None
     return {
         'answer': result['text'],
-        'explanations': search_profiles(result['hits'], sources, result['data'], live_news_id=live_news_id),
+        'explanations': search_profiles(
+            result['hits'], sources, result['data'], live_news_id=live_news_id, reviews=answer_reviews(state),
+        ),
     }
 
 
@@ -789,11 +872,13 @@ def compose_brief(symbol, brief):
         )
     else:
         lines += card_lines(latest['hit'], latest['data'])[1:]
-        imp = latest.get('importance')
-        if imp:
+        live = {**(latest['data'] or {}), 'news_id': latest['hit']['news_id'], 'importance': latest.get('importance')}
+        view = review_state.financial_view(live, {})
+        if view:
+            reasons = view['reasons']
             lines.append(
-                f'Önem: {LEVEL_TR[imp["level"]]} (skor {imp["score"]})'
-                + ('; ' + '; '.join(reason_text(r) for r in imp['reasons']) if imp['reasons'] else '')
+                f'Önem: {LEVEL_TR[view["level"]]} (skor {view["score"]})'
+                + ('; ' + '; '.join(reason_text(r) for r in reasons) if reasons else '')
             )
     lines += ['', '## 2. Fiyat tepkisi']
     rx = brief.get('reaction')
@@ -857,7 +942,8 @@ def step_compose(state):
                 sources = {str(row[0]): row[4] for row in load_rows(None, [h['news_id'] for h in hits])}
             except duckdb.Error:
                 pass
-        result['explanations'] = search_profiles(hits, sources)
+        reviews = answer_reviews(state)
+        result['explanations'] = search_profiles(hits, sources, reviews=reviews)
         if latest.get('hit'):
             result['explanations'][:0] = search_profiles(
                 [latest['hit']],
@@ -865,6 +951,7 @@ def step_compose(state):
                 latest.get('data'),
                 latest.get('importance'),
                 live_news_id=latest['hit']['news_id'],
+                reviews=reviews,
             )
     return result
 
@@ -939,7 +1026,7 @@ def main():
         raise SystemExit('collection window, try after 23:50')
     ctx = load_context()
     graph = build_graph(llm_route, TOOLS, ctx)
-    out = graph.invoke({'question': args.question})
+    out = graph.invoke({'question': args.question, 'review_aware': True})
     if args.quiet:
         print(
             json.dumps({k: out.get(k) for k in ('intent', 'symbol', 'day')}, ensure_ascii=False),

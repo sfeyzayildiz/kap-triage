@@ -5,7 +5,8 @@ Local only (binds 127.0.0.1). Reads the saved morning list data/morning_<day>.js
 no network). Desk = Matriks sector of the symbol (table symbol_sectors), optionally grouped by
 DESKS below ({"sector name": "desk name"}, filled after the sector load); no sector -> "Atanmamış".
 Reviewer decisions for flagged items are appended to data/review_log.jsonl (not the DB, so the
-panel never holds a DB lock the nightly job needs). Latest decision per news_id wins.
+panel never holds a DB lock the nightly job needs). Latest decision per news_id wins, but only for the
+extraction it was made on: a decision on other extracted values counts as no decision (decision_for).
 All text is HTML-escaped (KAP text is external input); KAP links are shown only for kap.org.tr.
 
 Reading map (search for these names; the last part is tests only):
@@ -36,6 +37,20 @@ import kap_triage.web.form as form
 import kap_triage.web.reliability as reliability
 import kap_triage.web.watchlist as watchlist
 from kap_triage.demo.render import DARK_TOKENS, DEMO_CSS
+from kap_triage.review_state import (
+    append_review,
+    decision_for,
+    extraction_id,
+    extraction_key,
+    financial_view,
+    form_token,
+    history,
+    is_revision as is_revision_item,
+    load_reviews as read_reviews,
+    needs_review,
+    review_reasons,
+    status as review_status,
+)
 from kap_triage.settings import settings
 
 DB_PATH = settings.path('kap.duckdb')
@@ -62,6 +77,16 @@ SAMPLE_BANNER = (
 OVERVIEW_SAMPLE_BANNER = (
     '<div class="demo-banner"><b>Örnek veri.</b> Şirketler, bildirimler, tutarlar ve fiyatlar sentetiktir. '
     'Kaynak bağlantıları yerel örnekleri açar.</div>'
+)
+# Permanent data badge in the top bar; the public demo shows 'SENTETİK DEMO' in the same place.
+REAL_ENV_PILL = (
+    '<span class="env-pill real" title="Bu panel gerçek KAP bildirimlerini ve lisanslı Matriks verisini gösterir; '
+    'yalnız yerel kullanım içindir.">'
+    '<i aria-hidden="true"></i>GERÇEK · Matriks</span>'
+)
+SAMPLE_ENV_PILL = (
+    '<span class="env-pill" title="Şirketler, bildirimler, tutarlar ve fiyatlar uydurmadır.">'
+    '<i aria-hidden="true"></i>ÖRNEK VERİ · gerçek veri yok</span>'
 )
 DECISIONS = {'confirm': 'Doğru (KAP metniyle kontrol ettim)', 'reject': 'Yanlış (çıkarım hatalı)'}
 DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\Z')
@@ -159,41 +184,37 @@ def by_desk(items, sectors, desks):
         groups.setdefault(desk_of(i['symbol'], sectors, desks), []).append(i)
 
     def look(i):
-        return i['importance']['needs_review'] or i['importance']['level'] == 'high'
+        return not priority(i)[0]
 
     return dict(sorted(groups.items(), key=lambda kv: (-sum(look(i) for i in kv[1]), kv[0] == UNASSIGNED, kv[0])))
 
 
 def load_reviews(path=None):
-    """news_id -> latest decision record (path None = the current LOG_PATH)."""
-    path = LOG_PATH if path is None else path
-    out = {}
-    if path and os.path.exists(path):
-        with open(path, encoding='utf-8') as f:
-            for line in f:
-                if line.strip():
-                    r = json.loads(line)
-                    out[r['news_id']] = r
-    return out
+    return read_reviews(LOG_PATH if path is None else path)
 
 
-def record_review(news_id, day, decision, note, path=None, now=None, reasons=None):
-    """reasons: the flag codes shown at review time, so later rebuilds of the day cannot change the stats."""
+def stale_decision(item, reviews):
+    return bool(reviews.get(str(item['news_id']))) and decision_for(item, reviews) is None
+
+
+def record_review(news_id, day, decision, note, path=None, now=None, reasons=None, extraction=None, token=None):
     if decision not in DECISIONS:
         raise ValueError('decision')
-    path = LOG_PATH if path is None else path
-    r = {
+    record = {
         'news_id': str(news_id),
         'day': day,
         'decision': decision,
         'note': (note or '')[:500],
-        'at': (now or datetime.now()).isoformat(timespec='seconds'),
+        'at': (now or datetime.now()).isoformat(timespec='microseconds'),
     }
     if reasons is not None:
-        r['reasons'] = list(reasons)
-    with open(path, 'a', encoding='utf-8') as f:
-        f.write(json.dumps(r, ensure_ascii=False) + '\n')
-    return r
+        record['reasons'] = list(reasons)
+    if extraction is not None:
+        record.update(extraction=extraction_key(extraction), extraction_id=extraction_id(extraction))
+    if token is not None:
+        record['form_token'] = token
+    append_review(LOG_PATH if path is None else path, record)
+    return record
 
 
 def available_days():
@@ -289,7 +310,8 @@ def page(title, body, extra_css='', *, current_path=''):
     return (
         f'<!doctype html><html lang="tr"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)}</title>'
-        f'<style>{CSS}{extra_css}</style></head><body>{chat.HEADER}<div class="app-shell">'
+        f'<style>{CSS}{extra_css}</style></head><body>{chat.header(SAMPLE_ENV_PILL if SAMPLE else REAL_ENV_PILL)}'
+        '<div class="app-shell">'
         f'<aside class="side-nav">{chat.render_menu(current_path)}</aside><main>'
         f'{sample_banner if SAMPLE else ""}{body}</main></div></body></html>'
     )
@@ -350,6 +372,16 @@ def sources_for_items(items, db=DB_PATH, *, documents=None):
     return {nid: source_sentence(documents[nid], amount) for nid, amount in amounts.items() if nid in documents}
 
 
+def review_context(item, day, *, document, source):
+    """Bind the form to the same source context the card uses to render its evidence."""
+    evidence = {
+        'source': source if item.get('amount') is not None else None,
+        'instruction': 'amount_from_instruction' in review_reasons(item),
+        'document': document or None,
+    }
+    return evidence, form_token(item, day, evidence)
+
+
 def source_html(source, *, instruction=False):
     """The amount's sentence, verbatim and escaped, the amount marked; None (text not read) -> nothing."""
     if source is None:
@@ -396,22 +428,29 @@ def tr_time(at):
     return f'{t.day} {TR_MONTHS[t.month - 1]} {t.year} {t:%H:%M}'
 
 
-def render_item(item, day, review, chart='', source=None, watched=None, back=None, *, document=None):
+def render_item(item, day, reviews, chart='', source=None, watched=None, back=None, *, document=None):
     from kap_triage.analysis.morning import REVIEW_TR, reaction_text, reason_text
     from kap_triage.assistant.names import company_label
 
-    imp = item['importance']
+    reviews = reviews or {}
     nid = item['news_id']
-    status_code, status, status_cls = verification_status(item, {nid: review} if review else {})
-    cls = f'status-{status_code}' if status_code != 'clean' else ('high' if imp['level'] == 'high' else '')
-    instruction = 'amount_from_instruction' in imp.get('needs_review_reasons', ())
+    status_code, status, status_cls = verification_status(item, reviews)
+    decided = decision_for(item, reviews)
+    view = financial_view(item, reviews)
+    cls = f'status-{status_code}' if status_code != 'clean' else ('high' if view and view['level'] == 'high' else '')
+    context, token = review_context(item, day, document=document, source=source)
+    source, instruction, document = context['source'], context['instruction'], context['document']
     attention = status_code in ('pending', 'rejected')
     badges = (
-        f'<span class="badge {"high" if imp["level"] == "high" else ""}">'
-        f'{e(LEVEL_BADGE_TR.get(imp["level"], imp["level"]))} (skor {e(imp["score"])})</span> '
-        f'<span class="badge {status_cls}">{e(status)}</span>'
+        (
+            f'<span class="badge {"high" if view["level"] == "high" else ""}">'
+            f'{e(LEVEL_BADGE_TR.get(view["level"], view["level"]))} (skor {e(view["score"])})</span> '
+            if view
+            else f'<span class="badge">{e(NO_LEVEL_TR.get(status_code, 'Önem puanı bulunmuyor'))}</span> '
+        )
+        + f'<span class="badge {status_cls}">{e(status)}</span>'
     )
-    if imp['needs_review'] and not review:
+    if status_code == 'pending':
         badges += f' <a class="badge warn" href="#r{e(nid)}">kontrol et ↓</a>'
     if watched:
         badges += ' <span class="badge">takipte</span>'
@@ -444,7 +483,7 @@ def render_item(item, day, review, chart='', source=None, watched=None, back=Non
         else:
             src_body = source_html(source, instruction=instruction)
             if source[0] is not None and not instruction:
-                src_body += '<div class="muted">Tutar kaynak metinde eşleşti (analist doğrulamasından ayrıdır).</div>'
+                src_body += '<div class="muted">Tutar kaynak metinde eşleşti (analist onayından ayrıdır).</div>'
     else:
         src_body = '<div class="src muted">Tutar çıkarılmadığı için kaynak cümle eşleştirmesi yapılmadı.</div>'
     if document:
@@ -459,27 +498,38 @@ def render_item(item, day, review, chart='', source=None, watched=None, back=Non
         f'<p class="muted disclosure-subject"><b>Konu:</b> {e(item.get("subject") or "Yeni iş ilişkisi")} · '
         f'<b>Tür:</b> {e(deal_type_label(item))} · <b>Süre:</b> {e(item.get("duration") or "Belirtilmemiş")}</p>'
     )
-    reasons = [reason_text(r) for r in imp.get('reasons', [])]
-    if reasons:
+    reasons = [reason_text(r) for r in view['reasons']] if view else []
+    if status_code in NO_REASONS_TR:
+        out.append(f'<div class="muted">{e(NO_REASONS_TR[status_code])}</div>')
+    elif reasons:
         out.append(f'<div>Neden: {e("; ".join(reasons))}</div>')
     if item.get('reaction'):
         out.append(f'<div class="muted">Fiyat: {e(reaction_text(item["reaction"]))}</div>')
     price_href = _price_url({'gun': day}, nid)
     out.append(f'<div class="actions"><a class="qbtn" href="{e(price_href)}">Fiyat grafiğini aç →</a></div>')
     out.append(chart or '')  # built by charts.py from numbers only
-    if imp['needs_review']:
-        codes = '; '.join(REVIEW_TR.get(c, c) for c in imp['needs_review_reasons'])
-        if review:
+    if needs_review(item) or status_code == 'rejected':
+        codes = '; '.join(REVIEW_TR.get(c, c) for c in review_reasons(item))
+        if decided:
             out.append(
-                f'<div class="review review-callout">Kontrol edildi: {e(DECISIONS[review["decision"]])} '
-                f'({e(tr_time(review["at"]))}){" - " + e(review["note"]) if review.get("note") else ""}</div>'
+                f'<div class="review review-callout">Kontrol edildi: {e(DECISIONS[decided["decision"]])} '
+                f'({e(tr_time(decided["at"]))}){" - " + e(decided["note"]) if decided.get("note") else ""}</div>'
             )
         else:
+            review = reviews.get(str(nid), ())
+            stale = (
+                f'Önceki karar ({e(DECISION_SHORT.get(review[-1].get("decision"), review[-1].get("decision")))}, '
+                f'{e(tr_time(review[-1].get("at")))}) başka çıkarılan değerlere ait; değerleri yeniden kontrol edin.<br>'
+                if review
+                else ''
+            )
             out.append(
                 f'<div class="review review-callout" id="r{e(item["news_id"])}"><b>KONTROL ET:</b> {e(codes)}<br>'
+                f'{stale}'
                 f'<form method="post" action="/review">'
                 f'<input type="hidden" name="news_id" value="{e(item["news_id"])}">'
                 f'<input type="hidden" name="day" value="{e(day)}">'
+                f'<input type="hidden" name="token" value="{e(token)}">'
                 f'<input type="text" name="note" maxlength="500" aria-label="İnceleme notu" placeholder="Not (isteğe bağlı)"> '
                 + ''.join(
                     f'<button class="btn-sec" name="decision" value="{k}">{e(v)}</button>' for k, v in DECISIONS.items()
@@ -509,20 +559,24 @@ def look_first_box(items, reviews, base=''):
     from kap_triage.analysis.morning import REVIEW_TR, priority, reason_text
     from kap_triage.assistant.names import company_label
 
-    look = sorted(
-        [i for i in items if i['importance']['needs_review'] or i['importance']['level'] == 'high'], key=priority
-    )
+    look = sorted((i for i in items if not priority(i)[0]), key=priority)
     if not look:
         return ''
     rows = []
     for i in look[:LOOK_FIRST_MAX]:
-        imp = i['importance']
-        why = [reason_text(r) for r in imp.get('reasons', [])]
-        if imp['needs_review'] and i['news_id'] not in reviews:
-            why = ['kontrol et: ' + ', '.join(REVIEW_TR.get(c, c) for c in imp['needs_review_reasons'])] + why
+        view = financial_view(i, reviews)
+        status = review_status(i, reviews)
+        # importance reasons only with a financial level; the box keeps the measured order either way
+        if status == 'pending':
+            head = 'kontrol et (karar eski çıkarıma ait)' if stale_decision(i, reviews) else 'kontrol et'
+            why = [head + ': ' + ', '.join(REVIEW_TR.get(c, c) for c in review_reasons(i))]
+        elif status == 'rejected':
+            why = ['çıkarım hatalı bulundu; önem hesaplanmadı']
+        else:
+            why = [reason_text(r) for r in view['reasons']] if view else []
         rows.append(
             f'<li><a href="{e(base)}#c{e(i["news_id"])}"><b>{e(company_label(i["symbol"], short=True))}</b></a> '
-            f'<span class="muted">{e(i["symbol"])}</span>: {e("; ".join(why) or "yüksek önem")}</li>'
+            f'<span class="muted">{e(i["symbol"])}</span>: {e("; ".join(why) or level_label(i, reviews))}</li>'
         )
     more = (
         f'<p class="muted">Günün listesinde {len(look) - LOOK_FIRST_MAX} öncelikli bildirim daha var.</p>'
@@ -559,8 +613,8 @@ def render_day(
     filtered = only_watched and watch_active
     shown = watched_items if filtered else items
     groups = by_desk(shown, sectors, desks)
-    flagged = [i for i in shown if i['importance']['needs_review']]
-    done = sum(i['news_id'] in reviews for i in flagged)
+    flagged = [i for i in shown if needs_review(i)]
+    done = sum(decision_for(i, reviews) is not None for i in flagged)
     body = [
         f'<div class="eyebrow">Sabah listesi · {e(day)}</div><h1>{e(tr_day_full(day))} bildirimleri</h1>'
         f'<p class="muted">{len(items)} bildirim · <a href="/days">Tüm günlere dön</a></p>'
@@ -586,6 +640,10 @@ def render_day(
             if filtered and items
             else '<p>Bu gün yeni iş ilişkisi bildirimi yok.</p>'
         )
+    body.append(
+        '<p class="muted">Sıra: ölçülmüş gece sırası (sıralama v2, inceleme öncesi; benimsenen karar ADOPT_V2). '
+        'Finansal genel bakış ise inceleme kararlarını uygular.</p>'
+    )
     body.append(look_first_box(shown, reviews))
     back = f'/day/{day}?{FILTER_PARAM}=1' if filtered else f'/day/{day}'
     for desk, its in groups.items():
@@ -594,7 +652,7 @@ def render_day(
             render_item(
                 i,
                 day,
-                reviews.get(i['news_id']),
+                reviews,
                 (charts or {}).get(i['news_id'], ''),
                 (sources or {}).get(i['news_id']),
                 watched=(i['symbol'] in watch_set) if watch_active else None,
@@ -613,11 +671,12 @@ def render_day(
 
 def render_index(days):
     lists = {day: load_day(day) or [] for day in days}
+    reviews = load_reviews()
     total = sum(map(len, lists.values()))
     rows = ''.join(
         f'<tr><td><a href="/day/{e(day)}"><b>{e(day)}</b></a></td>'
-        f'<td class="n">{len(items)}</td><td class="n">{sum(i["importance"]["level"] == "high" for i in items)}</td>'
-        f'<td class="n">{sum(i["importance"]["needs_review"] for i in items)}</td>'
+        f'<td class="n">{len(items)}</td><td class="n">{sum(financial_level(i, reviews) == "high" for i in items)}</td>'
+        f'<td class="n">{sum(needs_review(i) for i in items)}</td>'
         f'<td><a class="qbtn" href="/genel?gun={e(day)}">Genel bakışta aç</a></td></tr>'
         for day, items in lists.items()
     )
@@ -777,14 +836,17 @@ def tr_day_full(day):
 
 
 def day_counts(items, reviews):
-    """Counts of one saved list: disclosures, look first (high or flagged), flagged, flagged with a decision."""
-    look = [i for i in items if i['importance']['needs_review'] or i['importance']['level'] == 'high']
-    flagged = [i for i in items if i['importance']['needs_review']]
+    """Counts of one saved list: disclosures, look first (high or flagged), flagged, flagged with a decision
+    on its current extraction."""
+    from kap_triage.analysis.morning import priority
+
+    look = [i for i in items if not priority(i)[0]]
+    flagged = [i for i in items if needs_review(i)]
     return {
         'n': len(items),
         'look': len(look),
         'flagged': len(flagged),
-        'done': sum(i['news_id'] in reviews for i in flagged),
+        'done': sum(decision_for(i, reviews) is not None for i in flagged),
     }
 
 
@@ -860,7 +922,7 @@ def review_rows(reviews, load=None):
     load = load or load_day
     lists = {}
     rows = []
-    for r in reviews.values():
+    for r in history(reviews):
         if r['day'] not in lists:
             lists[r['day']] = {i['news_id']: i for i in (load(r['day']) or [])}
         rows.append((r, lists[r['day']].get(r['news_id'])))
@@ -875,8 +937,8 @@ def review_summary(rows):
         )
     wrong = sum(r['decision'] == 'reject' for r, _ in rows)
     return (
-        f'<p>{len(rows)} karar: {wrong} bildirimde çıkarım hatalıydı (işaret gerçek bir hatayı yakaladı), '
-        f'{len(rows) - wrong} bildirimde çıkarım doğruydu (gereksiz alarm).</p>'
+        f'<p>{len(rows)} karar: {wrong} kararda çıkarım hatalıydı (işaret gerçek bir hatayı yakaladı), '
+        f'{len(rows) - wrong} kararda çıkarım doğruydu (gereksiz alarm).</p>'
     )
 
 
@@ -888,7 +950,7 @@ def render_reviews(rows, rstats):
         body.append('<h2>İşaret türüne göre</h2>' + flag_chart(rstats))
         trs = []
         for r, item in rows:
-            codes = r['reasons'] if 'reasons' in r else (item['importance']['needs_review_reasons'] if item else [])
+            codes = r['reasons'] if 'reasons' in r else (review_reasons(item) if item else [])
             who = (
                 f'{e(company_label(item["symbol"], short=True))} <span class="muted">{e(item["symbol"])}</span>'
                 if item
@@ -933,8 +995,14 @@ EVENT_TYPE_TR = {
 KONTROL_LABELS = {
     'clean': ('Uyarı yok', 'clean'),
     'pending': ('Kontrol bekliyor', 'warn'),
-    'confirmed': ('Analist doğruladı', 'done'),
+    'confirmed': ('Analist onayladı', 'done'),
     'rejected': ('Çıkarım hatalı', 'flag'),
+}
+STALE_PENDING_LABEL = 'Kontrol bekliyor (karar eski çıkarıma ait)'
+# importance reasons (points, turnover ratio, history multiple) come from the extracted amount: shown only with a level
+NO_REASONS_TR = {
+    'pending': 'Önem gerekçeleri: hesaplanmadı · çıkarım onaylanmadı',
+    'rejected': 'Önem gerekçeleri: hesaplanmadı · çıkarım hatalı bulundu',
 }
 LEVEL_BADGE_TR = {'high': 'Yüksek önem', 'medium': 'Orta önem', 'low': 'Düşük önem'}
 REASON_ORDER = (
@@ -1010,10 +1078,6 @@ def fmt_full_amount(amount, currency):
     return f'{tr_num(amount, 0)} {cur}'.strip()
 
 
-def is_revision_item(item):
-    return bool(item.get('is_revision') or item['importance'].get('kind') == 'revision')
-
-
 def deal_type_label(item):
     if is_revision_item(item):
         return 'Revizyon'
@@ -1021,25 +1085,51 @@ def deal_type_label(item):
 
 
 def verification_status(item, reviews):
-    """(code, Turkish label, css class) strictly from needs_review and latest review decision."""
-    if not item['importance']['needs_review']:
-        return 'clean', KONTROL_LABELS['clean'][0], KONTROL_LABELS['clean'][1]
-    rev = reviews.get(item['news_id'])
-    if rev and rev.get('decision') == 'confirm':
-        return 'confirmed', KONTROL_LABELS['confirmed'][0], KONTROL_LABELS['confirmed'][1]
-    if rev and rev.get('decision') == 'reject':
-        return 'rejected', KONTROL_LABELS['rejected'][0], KONTROL_LABELS['rejected'][1]
-    return 'pending', KONTROL_LABELS['pending'][0], KONTROL_LABELS['pending'][1]
+    code = review_status(item, reviews)
+    label, cls = KONTROL_LABELS[code]
+    if code == 'pending' and stale_decision(item, reviews):
+        label = STALE_PENDING_LABEL
+    return code, label, cls
 
 
-def revenue_reason(item):
-    return next((r for r in item['importance'].get('reasons', []) if r.get('code') == 'size_vs_revenue'), None)
+NO_LEVEL_TR = {'pending': 'Önem: inceleme bekliyor', 'rejected': 'Önem: çıkarım reddedildi'}
 
 
-def primary_reason_text(item):
+def financial_level(item, reviews):
+    view = financial_view(item, reviews)
+    return view['level'] if view else None
+
+
+def level_label(item, reviews):
+    code = review_status(item, reviews)
+    if code in NO_LEVEL_TR:
+        return NO_LEVEL_TR[code]
+    level = financial_level(item, reviews)
+    return LEVEL_BADGE_TR.get(level, level or 'Önem puanı bulunmuyor')
+
+
+def overview_order(items, reviews):
+    """Put pending and rejected records first by recency, then eligible items by financial importance."""
+    rank = {'high': 0, 'medium': 1, 'low': 2}
+    newest_first = sorted(items, key=lambda i: str(i.get('published_at') or ''), reverse=True)
+    without_level, with_level = [], []
+    for item in newest_first:
+        view = financial_view(item, reviews)
+        if view is None:
+            without_level.append(item)
+        else:
+            with_level.append((rank.get(view['level'], 3), -(view['score'] or 0), item))
+    with_level.sort(key=lambda row: row[:2])
+    return without_level + [item for _, _, item in with_level]
+
+
+def revenue_reason(view):
+    return next((r for r in view['reasons'] if r.get('code') == 'size_vs_revenue'), None) if view else None
+
+
+def primary_reason_text(reasons):
     from kap_triage.analysis.morning import reason_text
 
-    reasons = item['importance'].get('reasons', [])
     if not reasons:
         return 'Finansal gerekçe kaydedilmedi.'
     rank = {code: idx for idx, code in enumerate(REASON_ORDER)}
@@ -1070,30 +1160,27 @@ def reaction_summary(item):
 
 
 def filter_overview_items(items, reviews, params, watch=None):
-    from kap_triage.analysis.morning import priority
-
     wset = set(watch or ())
     out = []
     for item in items:
         if params.get('sirket') and item['symbol'].upper() != params['sirket']:
             continue
-        if params.get('onem') and item['importance']['level'] != params['onem']:
+        if params.get('onem') and financial_level(item, reviews) != params['onem']:
             continue
         if params.get('kontrol') and verification_status(item, reviews)[0] != params['kontrol']:
             continue
         if params.get('takip') == '1' and watch is not None and item['symbol'] not in wset:
             continue
         out.append(item)
-    return sorted(out, key=priority)
+    return overview_order(out, reviews)
 
 
 def _amount_display(item, status_code):
     """(headline_text, full_text, warning_note) for an item's extracted amount."""
-    imp = item['importance']
     amt = item.get('amount')
     cur = item.get('currency')
     if amt is None:
-        if 'run_error' in (imp.get('needs_review_reasons') or item.get('needs_review_reasons') or ()):
+        if 'run_error' in review_reasons(item):
             return 'Tutar çıkarılamadı', 'Çıkarım başarısız oldu', 'Çıkarım hatası'
         return 'Tutar açıklanmadı', 'Bildirimde tutar belirtilmedi', ''
     short_s = fmt_short_amount(amt, cur)
@@ -1114,11 +1201,13 @@ def _amount_display(item, status_code):
     return short_s, full_s, note
 
 
-def _revenue_fact(item):
+def _revenue_fact(item, view):
     from kap_triage.analysis.morning import tr_num
 
-    rr = revenue_reason(item)
+    rr = revenue_reason(view)
     rev_label = 'Revizyon artışı / yıllık ciro' if is_revision_item(item) else 'Tutar / yıllık ciro'
+    if view is None:
+        return rev_label, 'hesaplanmadı · çıkarım onaylanmadı', ''
     if not rr:
         return rev_label, 'Ciro oranı hesaplanamadı', ''
     pct_s = f'%{tr_num(rr["ratio"] * 100, 1)}'
@@ -1135,10 +1224,8 @@ def _price_url(base_params, news_id):
 
 
 def overview_priority(items, reviews):
-    """Prefer an outstanding review, then keep the morning list's financial ranking."""
-    from kap_triage.analysis.morning import priority
-
-    ranked = sorted(items, key=priority)
+    """Prefer an outstanding review (the newest one), then the first item of the overview's UI order."""
+    ranked = overview_order(items, reviews)
     return next(
         (item for item in ranked if verification_status(item, reviews)[0] == 'pending'),
         ranked[0] if ranked else None,
@@ -1164,16 +1251,20 @@ def _render_featured_card(item, day, reviews, source=None):
     cls = 'overview-priority' if needs_attention else 'panel-box feature'
     cls += f' status-{status_code}'
     title = f'Önce Bak · {item["symbol"]}'
-    codes = item['importance'].get('needs_review_reasons', [])
+    codes = review_reasons(item)
     reasons = ' · '.join(REVIEW_TR.get(code, code) for code in codes)
-    long_contract = next((r for r in item['importance'].get('reasons', []) if r['code'] == 'long_contract'), None)
-    financial = '' if needs_attention else primary_reason_text(item)
-    if status_code == 'clean' and item['importance'].get('reasons'):
+    view = financial_view(item, reviews)
+    financial = primary_reason_text(view['reasons']) if view else ''
+    if view and view['reasons'] and status_code == 'clean':
         financial = 'Kayıtlı çıkarıma göre ' + financial[0].lower() + financial[1:]
-    if long_contract:
-        duration = reason_text(long_contract)
-        if duration.casefold() not in financial.casefold():
-            financial = ' · '.join(filter(None, (financial, f'Kayıtlı {duration}')))
+    if view:
+        long_contract = next((r for r in view['reasons'] if r['code'] == 'long_contract'), None)
+        if long_contract:
+            duration = reason_text(long_contract)
+            if duration.casefold() not in financial.casefold():
+                financial += f' · Kayıtlı {duration}'
+    elif item.get('duration'):
+        financial = f'Kayıtlı süre: {item["duration"]}'
     note_line = ' · '.join(filter(None, (reasons or note, financial)))
     source_label, evidence = source_amount_display(source, instruction='amount_from_instruction' in codes)
     warning = ' İnsan incelemesi gerekli.' if status_code == 'pending' else ''
@@ -1198,16 +1289,12 @@ def _render_result_item(item, selected_day, reviews, base_params, selected_price
     from kap_triage.analysis.morning import REVIEW_TR, reason_text
     from kap_triage.assistant.names import company_label
 
-    imp = item['importance']
+    view = financial_view(item, reviews)
     nid = item['news_id']
     st_code, st_label, st_cls = verification_status(item, reviews)
-    lvl_label = LEVEL_BADGE_TR.get(imp['level'], imp['level'])
+    lvl_label = level_label(item, reviews)
     amt_short, amt_full, amt_note = _amount_display(item, st_code)
-    rev_label, rev_val, rev_src = _revenue_fact(item)
-    if rev_src and st_code in ('pending', 'rejected'):
-        rev_src += ' · ' + (
-            'kontrol bekleyen çıkarıma dayalı' if st_code == 'pending' else 'reddedilen çıkarıma dayalı'
-        )
+    rev_label, rev_val, rev_src = _revenue_fact(item, view)
     rx_str = reaction_summary(item)
     src_href = f'/day/{e(selected_day)}#s{e(nid)}'
     price_href = _price_url(base_params, nid)
@@ -1216,14 +1303,19 @@ def _render_result_item(item, selected_day, reviews, base_params, selected_price
     published = item.get('published_at')
     timing = f' · {e(tr_time(published))}' if published else ''
 
-    all_reasons = [
-        f'<li>{e(reason_text(r))}'
-        + (f' <span class="muted">(+{e(r["points"])} puan)</span>' if r.get('points') else '')
-        + '</li>'
-        for r in imp.get('reasons', [])
-    ]
-    rev_rec = reviews.get(nid)
-    rcodes = ' · '.join(REVIEW_TR.get(c, c) for c in imp.get('needs_review_reasons', []))
+    all_reasons = (
+        [
+            f'<li>{e(reason_text(r))}'
+            + (f' <span class="muted">(+{e(r["points"])} puan)</span>' if r.get('points') else '')
+            + '</li>'
+            for r in view['reasons']
+        ]
+        if view
+        else []
+    )
+    no_reasons = NO_REASONS_TR.get(st_code)
+    rev_rec = decision_for(item, reviews)
+    rcodes = ' · '.join(REVIEW_TR.get(c, c) for c in review_reasons(item))
     review_detail = ''
     if rev_rec:
         note_s = f' — {e(rev_rec["note"])}' if rev_rec.get('note') else ''
@@ -1234,8 +1326,13 @@ def _render_result_item(item, selected_day, reviews, base_params, selected_price
     detail_html = (
         '<details class="why-details"><summary>Neden öne çıktı? · tam tutar ve teknik ayrıntı</summary>'
         f'<p><b>Tam tutar:</b> {e(amt_full)}</p>'
-        f'<p><b>Önem puanı:</b> {e(imp["score"])} ({e(lvl_label)})</p>'
+        + (
+            f'<p><b>Önem puanı:</b> {e(view["score"])} ({e(lvl_label)})</p>'
+            if view
+            else f'<p><b>Önem puanı:</b> hesaplanmadı ({e(lvl_label)})</p>'
+        )
         + (f'<ul>{"".join(all_reasons)}</ul>' if all_reasons else '')
+        + (f'<p class="muted">{e(no_reasons)}</p>' if no_reasons else '')
         + review_detail
         + '<p class="muted">Ciro oranı toplam sözleşmenin (revizyonda artışın) yıllık ciroya oranıdır; '
         'yıllık gelir tahmini değildir. Kapanış farkı nedensellik kanıtlamaz.</p></details>'
@@ -1321,7 +1418,7 @@ def control_donut_html(filtered_items, reviews):
     )
     return (
         '<div class="panel-box"><h2>Kontrol durumu</h2>'
-        f'<p class="muted">Filtrelenmiş {total} bildirimin doğrulama dağılımı</p>'
+        f'<p class="muted">Filtrelenmiş {total} bildirimin kontrol durumu dağılımı</p>'
         f'<div class="donut-wrap">{svg_html}<ul class="donut-legend">{"".join(leg_items)}</ul></div>{tbl}</div>'
     )
 
@@ -1335,13 +1432,10 @@ def revenue_bars_html(filtered_items, reviews):
     for item in filtered_items:
         if is_revision_item(item):
             continue
-        st_code = verification_status(item, reviews)[0]
-        if st_code in ('pending', 'rejected'):
-            continue
-        rr = revenue_reason(item)
-        if not rr:
-            continue
-        eligible.append((rr['ratio'] * 100.0, rr, item))
+        view = financial_view(item, reviews)
+        rr = revenue_reason(view)
+        if rr is not None:
+            eligible.append((view['ratio'] * 100.0, rr, item))
     eligible.sort(key=lambda x: (-x[0], x[2]['symbol']))
     top_rows = eligible[:5]
     sub = (
@@ -1418,7 +1512,6 @@ def render_overview(
     company_symbols=None,
 ):
     """Financial overview (/genel): KPIs, featured deals, GET filter form, charts and collapsible research notes."""
-    from kap_triage.analysis.morning import LEVEL_TR
     from kap_triage.assistant.names import company_label
 
     days = sorted(stats, reverse=True)
@@ -1448,8 +1541,8 @@ def render_overview(
     else:
         total_day = len(last_items)
         total_archive = sum(c['n'] for c in stats.values())
-        high_day = sum(i['importance']['level'] == 'high' for i in last_items)
-        pending_day = sum(i['importance']['needs_review'] and i['news_id'] not in reviews for i in last_items)
+        high_day = sum(financial_level(i, reviews) == 'high' for i in last_items)
+        pending_day = sum(verification_status(i, reviews)[0] == 'pending' for i in last_items)
         featured = overview_priority(filtered_items, reviews)
         if featured:
             body.append(_render_featured_card(featured, selected_day, reviews, priority_source))
@@ -1481,7 +1574,7 @@ def render_overview(
                 ('', 'Tümü'),
                 ('clean', 'Uyarı yok'),
                 ('pending', 'Kontrol bekliyor'),
-                ('confirmed', 'Analist doğruladı'),
+                ('confirmed', 'Analist onayladı'),
                 ('rejected', 'Çıkarım hatalı'),
             )
         )
@@ -1565,7 +1658,7 @@ def render_overview(
             if hits and selected_day:
                 hrows = ''.join(
                     f'<li><a href="/day/{e(selected_day)}#c{e(i["news_id"])}"><b>{e(company_label(i["symbol"], short=True))}</b></a> '
-                    f'<span class="muted">{e(i["symbol"])} · {e(LEVEL_TR.get(i["importance"]["level"], i["importance"]["level"]))}</span></li>'
+                    f'<span class="muted">{e(i["symbol"])} · {e(level_label(i, reviews))}</span></li>'
                     for i in hits
                 )
                 wparts.append(f'<div class="card"><b>Son listede ({len(hits)})</b><ul>{hrows}</ul></div>')
@@ -1735,9 +1828,9 @@ def takip_message(query):
 
 
 def stats(path=None):
-    rv = load_reviews(path)
-    c = {'reviewed': len(rv), 'confirm': 0, 'reject': 0}
-    for r in rv.values():
+    c = {'reviewed': 0, 'confirm': 0, 'reject': 0}
+    for r in history(load_reviews(path)):
+        c['reviewed'] += 1
         c[r['decision']] += 1
     return c
 
@@ -1747,7 +1840,8 @@ def reason_stats(reviews, load=None):
     load = load or load_day
     days = {}
     out = {}
-    for nid, r in reviews.items():
+    for r in history(reviews):
+        nid = r['news_id']
         if 'reasons' in r:  # stored at review time (since 12 Nov)
             codes = r['reasons'] or ['no_reason_stored']
         else:  # older records: the day's current list, which a rebuild may have changed
@@ -1755,7 +1849,7 @@ def reason_stats(reviews, load=None):
                 days[r['day']] = {i['news_id']: i for i in (load(r['day']) or [])}
             item = days[r['day']].get(nid)
             codes = (
-                (item['importance']['needs_review_reasons'] or ['not_flagged_after_rebuild'])
+                (review_reasons(item) or ['not_flagged_after_rebuild'])
                 if item
                 else ['unknown_item']
             )

@@ -32,8 +32,11 @@ _REQUIRED_SYSTEM_KEYS = frozenset(
         'verification_ledger',
         'unmeasured_ops',
         'governance_limits_note',
+        'automation_boundary',
+        'approval_flow',
     }
 )
+_BOUNDARY_FIELDS = ('step', 'actor', 'human', 'evidence', 'limit')
 
 
 class FixtureError(ValueError):
@@ -178,6 +181,22 @@ def validate_fixture_dict(raw) -> DemoFixture:
         isinstance(system_summary, dict) and _REQUIRED_SYSTEM_KEYS.issubset(system_summary.keys()),
         'missing required system_summary keys',
     )
+    boundary = system_summary['automation_boundary']
+    _require(isinstance(boundary, list) and bool(boundary), 'automation_boundary must be a non-empty list')
+    for row in boundary:
+        _require(
+            isinstance(row, dict) and all(isinstance(row.get(f), str) and row[f] for f in _BOUNDARY_FIELDS),
+            'malformed automation_boundary row',
+        )
+    flow = system_summary['approval_flow']
+    _require(isinstance(flow, dict) and set(flow) == {'review', 'mail'}, 'approval_flow must have review and mail')
+    for steps in flow.values():
+        _require(
+            isinstance(steps, list)
+            and bool(steps)
+            and all(isinstance(s, list) and len(s) == 2 and all(isinstance(p, str) and p for p in s) for s in steps),
+            'malformed approval_flow step',
+        )
 
     company_by_symbol = {}
     for comp in companies_raw:
@@ -195,7 +214,7 @@ def validate_fixture_dict(raw) -> DemoFixture:
         day = entry.get('day')
         _require(_valid_iso_day(day), f'invalid day: {day!r}')
         _require(day not in day_by_id, f'duplicate day: {day}')
-        for k in ('total', 'high', 'flagged'):
+        for k in ('total', 'unflagged_high', 'flagged'):
             v = entry.get(k)
             _require(isinstance(v, int) and not isinstance(v, bool) and v >= 0, f'day {day} invalid {k}')
         day_by_id[day] = entry
@@ -228,7 +247,9 @@ def validate_fixture_dict(raw) -> DemoFixture:
     for day, entry in day_by_id.items():
         items = disclosures_by_day[day]
         _require(len(items) == entry['total'], f'day {day} total mismatch')
-        _require(sum(1 for it in items if it['importance']['level'] == 'high') == entry['high'], f'day {day} high mismatch')
+        # High level, and passed the automatic checks without a flag (not an analyst confirmation).
+        unflagged_high = sum(1 for it in items if not it['needs_review'] and it['importance']['level'] == 'high')
+        _require(unflagged_high == entry['unflagged_high'], f'day {day} unflagged_high mismatch')
         _require(sum(1 for it in items if it['needs_review']) == entry['flagged'], f'day {day} flagged mismatch')
 
     scenario_by_code = {}

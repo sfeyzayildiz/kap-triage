@@ -351,7 +351,9 @@ def test_research_profiles_reach_chat_and_guided_form(monkeypatch):
             }
         ],
     )
-    monkeypatch.setattr(panel, 'load_reviews', lambda: {'2': {'day': '2026-09-17', 'decision': 'reject'}})
+    reviews = {'2': [{'day': '2026-09-17', 'decision': 'reject', 'extraction_id': panel.extraction_id(CARD)}]}
+    monkeypatch.setattr(panel, 'load_reviews', lambda: reviews)
+    monkeypatch.setattr(agent, 'answer_reviews', lambda _: reviews)
     monkeypatch.setattr(form, 'LAST', {})
 
     now = datetime(2026, 11, 2, 12)
@@ -366,8 +368,9 @@ def test_research_profiles_reach_chat_and_guided_form(monkeypatch):
     assert body.count('Bu sonuca nasıl ulaştık?') == 3
     assert 'Kosinüs benzerliği: 0,7' in body and 'Yeniden sıralama puanı: -0,25' in body
     assert 'Analist çıkarımı hatalı buldu' in body and 'para birimi belirsiz' in body
-    assert 'Finansal önem puanı</dt><dd>4 · yüksek (sabah listesi kaydı)' in body
-    assert 'Finansal önem gerekçeleri</dt><dd>süre 3,0 yıl' in body
+    # Codex A2.1 finding: a rejected extraction kept its points; no level without an unflagged or confirmed amount
+    assert 'Finansal önem puanı</dt><dd>hesaplanmadı · çıkarım hatalı bulundu' in body
+    assert '4 · yüksek' not in body and 'Finansal önem gerekçeleri' not in body
     assert 'Tutarla eşleşen kaynak cümlesi' in body and '&lt;script&gt;' in body and '<script>' not in body
     assert 'Gerçekleştirildiği doğrulanamadı.' in body
 
@@ -406,7 +409,7 @@ def test_research_profiles_reach_chat_and_guided_form(monkeypatch):
 def test_explanation_profile_edge_cases(monkeypatch):
     import numpy as np
 
-    from kap_triage.web import chat, panel
+    from kap_triage.web import chat
 
     assert chat.score_text(float(np.float32(0.7))) == '0,700'
     assert chat.score_text(-0.25) == '-0,250' and chat.score_text(2.5) == '2,500' and chat.score_text(0) == '0,000'
@@ -418,7 +421,6 @@ def test_explanation_profile_edge_cases(monkeypatch):
     assert 'Örnek kaynak' in chat.linkify(f'Kaynak: {sample_url}') and 'href=' not in chat.linkify(sample_url)
     assert 'href="https://www.kap.org.tr/tr/Bildirim/12345"' in chat.linkify(real_url)
 
-    monkeypatch.setattr(panel, 'load_reviews', lambda: {'1': {'day': '', 'decision': 'confirm'}})
     profiles = [
         {
             'news_id': '1',
@@ -428,13 +430,11 @@ def test_explanation_profile_edge_cases(monkeypatch):
             'score': float(np.float32(0.7)),
             'search_rank': 1,
             'rerank_score': True,
-            'saved_flagged': True,
         },
-        {'news_id': '2', 'symbol': 'ORNEK', 'kap_url': real_url, 'saved_flagged': True},
+        {'news_id': '2', 'symbol': 'ORNEK', 'kap_url': real_url},
     ]
-    attached = chat.answer_explanations({'explanations': profiles})
-    assert all('review' not in p for p in attached)
-    html_out = chat.render_explanations(attached)
+    assert chat.answer_context({'explanations': profiles})['review_snapshot'] == {}
+    html_out = chat.render_explanations(profiles)
     assert 'Örnek kaynak' in html_out and f'href="{sample_url}"' not in html_out
     assert f'href="{real_url}"' in html_out
     assert 'Kosinüs benzerliği: 0,700' in html_out and 'Yeniden sıralama puanı yok.' in html_out
@@ -447,10 +447,10 @@ def test_explanation_profile_edge_cases(monkeypatch):
     live_imp = {'score': 3, 'level': 'medium', 'reasons': []}
     monkeypatch.setattr(morning, 'load_saved', lambda _: [])
     matched = agent.search_profiles(hits, {}, live_card, live_imp)
-    assert matched[0]['verification_origin'] is None and matched[0]['importance'] == {}
-    assert matched[1]['verification_origin'] == 'Bildirim kartı' and matched[1]['importance'] == live_imp
+    assert matched[0]['verification_origin'] is None and matched[0]['financial'] is None
+    assert matched[1]['verification_origin'] == 'Bildirim kartı' and matched[1]['financial'] == {**live_imp, 'reasons': (), 'ratio': None}
     mismatched = agent.search_profiles(hits, {}, {'amount': 1000}, live_imp, live_news_id='999')
-    assert all(p['verification_origin'] is None and p['importance'] == {} for p in mismatched)
+    assert all(p['verification_origin'] is None and p['financial'] is None for p in mismatched)
 
 
 def test_empty_morning(monkeypatch):

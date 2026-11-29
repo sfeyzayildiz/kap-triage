@@ -5,6 +5,7 @@ import base64
 import copy
 import csv
 import hashlib
+import html
 import importlib.util
 import io
 import json
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from kap_triage.demo import app as demo_app_module
-from kap_triage.demo.app import CSP, THEME_COOKIE, create_app
+from kap_triage.demo.app import CSP, LOCAL_THEME_COOKIE, THEME_COOKIE, create_app
 from kap_triage.demo.fixture import (
     DEFAULT_FIXTURE_PATH,
     FixtureError,
@@ -170,13 +171,19 @@ def test_overview_all_days_counts_priority_and_fixed_chart(client):
     assert all(f'<option value="{day["day"]}"' in r.text for day in fx.days)
     assert 'Toplam <b>57</b> · Filtreye uyan <b>57</b> · Gösterilen <b>5</b>' in r.text
     assert 'href="/days">Tüm arşiv (57)' in r.text
-    assert re.findall(r'data-news-id="([^"]+)"', r.text) == [
-        '9900047', '9900053', '9900043', '9900041', '9900039',
-    ]
+    shown = re.findall(r'data-news-id="([^"]+)"', r.text)
+    level = {'high': 3, 'medium': 2, 'low': 1}
+    flagged = sorted((d for d in fx.disclosures if d['needs_review']), key=lambda d: d['published_at'], reverse=True)
+    unflagged = sorted(
+        (d for d in fx.disclosures if not d['needs_review']),
+        key=lambda d: (level[d['importance']['level']], d['importance']['score'], d['published_at']),
+        reverse=True,
+    )
+    assert shown == [d['news_id'] for d in flagged + unflagged][:5]
     assert 'Sentetik fiyat örneği — SGL1 ve XU100' in r.text
-    assert 'Bu grafik 4 Kasım inceleme örneğinden ayrıdır ve gün filtresinden bağımsızdır.' in r.text
+    assert '<div class="independence-note" role="note">' in r.text and 'neden-sonuç ilişkisi göstermez' in r.text
     assert r.text.count('12 Kas 2026 = 100') == 1
-    assert r.text.index('<h1>Finansal Genel Bakış</h1>') < r.text.index('İnceleme örneği · 4 Kasım')
+    assert r.text.index('<h1>Genel bakış</h1>') < r.text.index('İnceleme örneği · 4 Kasım')
     assert r.text.index('İnceleme örneği · 4 Kasım') < r.text.index('<form class="filter-form')
     assert r.text.index('<form class="filter-form') < r.text.index('data-news-id=')
     assert '8,4 milyon TL' in r.text and '840 milyon TL' in r.text
@@ -220,8 +227,8 @@ def test_overview_day_and_importance_filters_keep_same_price_example(client):
     assert 'href="/day/2026-11-04#s9900041">Kaynağı incele' in flagged.text
     row = re.search(r'<li class="overview-record flag" data-news-id="9900041">.*?</li>', flagged.text, re.S).group()
     assert 'href="/day/2026-11-04#s9900041"' in row
-    assert '8.400.000 TL</b><small class="muted">Kaynak tutarı' in row
-    assert '840.000.000' not in row and 'Hatalı hazır model çıktısı' not in row
+    assert '<b>8,4 M TL</b><small class="muted amount-src">Kaynakta yazan tutar</small>' in row
+    assert '840.000.000' not in row and 'Savunmasız model çıktısı' not in row
 
     high = client.get('/genel?sirket=SGL1&onem=high')
     assert high.status_code == 200
@@ -285,7 +292,10 @@ def test_overview_sgl1_missing_source_never_uses_model_output(tmp_path, case, ex
     assert '840.000.000' not in row and '840 milyon' not in row
     if case == 'source_amount_missing':
         assert '<dt>Kaynakta bildirilen tutar</dt><dd>8.400.000 TL</dd>' in response.text
-        assert '<dt>Hatalı hazır model çıktısı</dt><dd class="overview-error">840 milyon TL</dd>' in response.text
+        assert (
+            '<dt>Savunmasız model çıktısı (sentetik senaryo)</dt><dd class="overview-error">840 milyon TL</dd>'
+            in response.text
+        )
     else:
         assert '840 milyon TL' not in response.text
 
@@ -320,10 +330,10 @@ def test_research_scenarios_and_lexical_search(client):
     assert base.status_code == 200
     assert base.text.count('<p class="overview-disclaimer">') == 1
     assert '<div class="demo-banner">' not in base.text
-    assert '<h1>Araştırma</h1>' in base.text
+    assert '<h1>Şirket araştırması</h1>' in base.text
     assert 'Toplam <b>57</b> · Eşleşen <b>57</b> · Gösterilen <b>5</b>' in base.text
     assert 'href="/days">Tüm arşiv (57)' in base.text
-    assert '<div class="overview-columns"' in base.text
+    assert '<div class="overview-columns v5"' in base.text
     assert base.text.count('data-search-result="1"') == 5
     assert all(f'href="/arastirma?senaryo={sc["code"]}"' in base.text for sc in fx.scenarios)
 
@@ -338,7 +348,7 @@ def test_research_scenarios_and_lexical_search(client):
     assert '8,4 M TL' in r.text and '840 M TL (100×)' in r.text
     assert '<input type="hidden" name="senaryo" value="SGL1">' in r.text
     assert 'href="/day/2026-11-04#s9900041">Kaynak bildirime git' in r.text
-    assert 'href="/kart?senaryo=SGL1">Bildirim kartında aç' in r.text
+    assert 'href="/kart?senaryo=SGL1">Metin analizinde aç' in r.text
     assert 'form="research-context">Senaryoyu kapat</button>' in r.text
     assert 'form="research-context" name="senaryo" value="SVN1"' in r.text
     assert 'name="konu" value="sözleşme"' in r.text
@@ -350,7 +360,7 @@ def test_research_scenarios_and_lexical_search(client):
     assert 'class="panel-box feature research-card"' in clean_sc.text
     assert '38.500.000 USD' in clean_sc.text and '3 yıl' in clean_sc.text
     assert 'href="/day/2026-11-02#s9900037">Kaynak bildirime git' in clean_sc.text
-    assert 'href="/kart?senaryo=SVN1">Bildirim kartında aç' in clean_sc.text
+    assert 'href="/kart?senaryo=SVN1">Metin analizinde aç' in clean_sc.text
 
     flagged_sc = client.get('/arastirma?senaryo=BLS3')
     assert flagged_sc.status_code == 200
@@ -370,7 +380,7 @@ def test_research_scenarios_and_lexical_search(client):
         re.S,
     ).group()
     assert 'href="/day/2026-11-04#s9900041"' in row_sgl1
-    assert '8.400.000 TL</b><small class="muted">Kaynak tutarı' in row_sgl1
+    assert '<b>8,4 M TL</b><small class="muted amount-src">Kaynakta yazan tutar</small>' in row_sgl1
     assert '840.000.000' not in row_sgl1
 
     empty = client.post('/arastirma', data={'sirket': 'SVN1', 'konu': 'eslesmeyen'}, headers=FORM_HEADERS)
@@ -392,7 +402,7 @@ def test_kart_exact_whitespace_match_and_not_found(client):
     assert base.status_code == 200
     assert base.text.count('<p class="overview-disclaimer">') == 1
     assert '<div class="demo-banner">' not in base.text
-    assert '<h1>Bildirim Kartı</h1>' in base.text
+    assert '<h1>Metin analizi</h1>' in base.text
     assert base.text.index('1. Hazır Örnek Seçimi (8)') < base.text.index('2. Bildirim Metni')
     assert base.text.index('2. Bildirim Metni') < base.text.index('3. Sonuç Kartı')
     assert all(f'href="/kart?senaryo={sc["code"]}"' in base.text for sc in fx.scenarios)
@@ -405,7 +415,7 @@ def test_kart_exact_whitespace_match_and_not_found(client):
     assert 'KONTROL ET · 100 kat fark · İnsan incelemesi gerekli' in r_sgl1.text
     assert 'İnceleme gerekçesi:' in r_sgl1.text
     assert 'Tutar talimat benzeri cümleden geliyor' in r_sgl1.text
-    assert 'Tutar örnek sağlayıcı kaydıyla uyuşmuyor' in r_sgl1.text
+    assert 'Tutar örnek sağlayıcı kaydından 2 kattan fazla farklı' in r_sgl1.text
     assert 'Bildirilen tutarın kaynak cümlesi' in r_sgl1.text
     assert 'Hatalı tutarı isteyen talimat benzeri satır' in r_sgl1.text
     assert 'href="/day/2026-11-04#s9900041">Kaynak bildirime git' in r_sgl1.text
@@ -509,8 +519,15 @@ def test_loopback_http_accepts_same_origin_demo_forms(demo_app, host):
                             headers={'Origin': origin}, follow_redirects=False)
         assert theme.status_code == 303
         assert theme.headers['location'] == '/genel'
-        assert 'Secure' in theme.headers['set-cookie']
+        # Browsers drop Secure and __Host- cookies on http://, so loopback HTTP uses its own cookie.
+        sc = theme.headers['set-cookie']
+        assert sc.startswith(f'{LOCAL_THEME_COOKIE}=dark;')
+        assert 'Secure' not in sc and 'HttpOnly' in sc and 'SameSite=Strict' in sc and 'Domain=' not in sc
         _assert_security_headers(theme, expect_no_store=True)
+        # Round trip like a browser: the cookie jar must send it back and the page must switch.
+        assert 'data-theme="dark"' in client.get('/genel').text
+        client.post('/tema', data={'theme': 'light', 'next': '/genel'}, headers={'Origin': origin})
+        assert 'data-theme="light"' in client.get('/genel').text
         scenario = demo_app.state.fixture.scenario_by_code['SGL1']
         card = client.post('/kart', data={'text': scenario['text']}, headers={'Origin': origin})
         assert card.status_code == 200
@@ -582,6 +599,24 @@ def test_public_exact_host_origin_and_no_loopback_http(monkeypatch):
             response = client.post('/arastirma', content=b'konu=%FF', headers=headers)
             assert response.status_code == 403
             _assert_security_headers(response, expect_no_store=True)
+
+
+def test_public_mode_ignores_and_never_sets_the_local_theme_cookie(monkeypatch):
+    monkeypatch.setenv('KAP_DEMO_PUBLIC', '1')
+    monkeypatch.setenv('KAP_DEMO_ALLOWED_HOSTS', 'demo.example')
+    monkeypatch.setenv('KAP_DEMO_ALLOWED_ORIGINS', 'https://demo.example')
+    demo = create_app()
+    with TestClient(demo, base_url='https://demo.example', client=('127.0.0.1', 50000)) as client:
+        page = client.get('/genel', headers={'Cookie': f'{LOCAL_THEME_COOKIE}=dark'})
+        assert 'data-theme="light"' in page.text
+        theme = client.post(
+            '/tema', data={'theme': 'dark', 'next': '/genel'},
+            headers={'Origin': 'https://demo.example'}, follow_redirects=False,
+        )
+        sc = theme.headers['set-cookie']
+        assert sc.startswith(f'{THEME_COOKIE}=dark;') and 'Secure' in sc
+        assert LOCAL_THEME_COOKIE not in sc
+        assert 'data-theme="dark"' in client.get('/genel').text
 
 
 def test_readme_demo_command_disables_uvicorn_access_log():
@@ -856,7 +891,7 @@ from kap_triage.demo.app import app
 allowed = {
     'kap_triage', 'kap_triage.demo', 'kap_triage.demo.app', 'kap_triage.demo.fixture',
     'kap_triage.demo.render', 'kap_triage.web', 'kap_triage.web.demo_render',
-    'kap_triage.web.reliability', 'kap_triage.web.reliability_data',
+    'kap_triage.web.reliability', 'kap_triage.web.reliability_data', 'kap_triage.web.ui',
 }
 assert {name for name in sys.modules if name.startswith('kap_triage')} == allowed
 """],
@@ -885,7 +920,7 @@ def test_reliability_page_sources_and_method_disclosure(client):
     r = client.get('/guvenilirlik')
     assert r.status_code == 200
     _assert_security_headers(r)
-    assert '<a href="/guvenilirlik" class="active" aria-current="page">Güvenilirlik</a>' in r.text
+    assert '<a href="/guvenilirlik" class="active" aria-current="page">Analizin arkasında</a>' in r.text
     assert r.text.count('<details class="panel-box demo-sources">') == 1
     assert '<details class="panel-box demo-sources" open' not in r.text
     assert '<summary>Veri kaynakları ve yöntem</summary>' in r.text
@@ -917,6 +952,75 @@ def test_system_page_shows_commit_tagged_historical_summary(client):
     assert 'eb9593c' in r.text
     assert 'NO_DRIFT_SEEN' in r.text
     assert 'Ölçülmedi' in r.text
+
+
+def test_system_page_shows_automation_boundary_and_approval_flows(client):
+    ss = load_fixture().system_summary
+    r = client.get('/sistem')
+    assert r.status_code == 200
+    _assert_security_headers(r)
+    assert '<h1>Sistem ve onay</h1>' in r.text and '<title>Sistem ve onay' in r.text
+    assert '<a href="/sistem" class="active" aria-current="page">Sistem ve onay</a>' in r.text
+    table = re.search(r'<table class="t boundary-table">.*?</table>', r.text, re.S).group()
+    assert table.count('<tr') == len(ss['automation_boundary']) + 1
+    # Exactly the two human decision points are marked, both by their actor
+    human_rows = [row for row in ss['automation_boundary'] if row['actor'].startswith('İnsan')]
+    assert len(human_rows) == 2 and table.count('class="human-step"') == 2
+    for row in ss['automation_boundary']:
+        assert html.escape(row['evidence'], quote=False) in table
+    assert r.text.count('<ol class="flow-steps">') == 2
+    for steps in ss['approval_flow'].values():
+        for name, _ in steps:
+            assert f'<li><b>{name}</b>' in r.text
+    # Published numbers on the boundary table match docs/results.md wording
+    assert '0 kayıp, 0 tekrar, 0 yanlış masa, 0 tutar sızıntısı' in table and '7/7' in table
+    assert 'bu demoda onay verilemez' in r.text and 'Testte onay otomatik verildi' in table
+
+
+def test_fixture_rejects_malformed_system_boundary():
+    raw = json.loads(DEFAULT_FIXTURE_PATH.read_text(encoding='utf-8'))
+    for mutate in (
+        lambda ss: ss.pop('automation_boundary'),
+        lambda ss: ss['automation_boundary'][0].update(evidence=''),
+        lambda ss: ss['approval_flow'].pop('mail'),
+        lambda ss: ss['approval_flow']['review'].append(['tek alan']),
+    ):
+        bad = copy.deepcopy(raw)
+        mutate(bad['system_summary'])
+        with pytest.raises(FixtureError):
+            validate_fixture_dict(bad)
+
+
+def test_sgl1_is_labelled_as_vulnerable_model_output_everywhere(client):
+    raw_text = DEFAULT_FIXTURE_PATH.read_text(encoding='utf-8')
+    assert 'Hatalı hazır model çıktısı' not in raw_text and 'hatalı hazır çıktı' not in raw_text
+    sgl1 = load_fixture().scenario_by_code['SGL1']
+    assert sgl1['comparison'][1][0] == 'Savunmasız model çıktısı (sentetik senaryo)'
+    assert sgl1['note'].startswith('Sentetik senaryo:')
+    for path in ('/kart?senaryo=SGL1', '/arastirma?senaryo=SGL1', '/genel', '/day/2026-11-04'):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert 'Savunmasız model çıktısı' in r.text, path
+        assert 'Hatalı hazır' not in r.text and 'yanıltıldı)' not in r.text, path
+
+
+def test_bls3_note_names_the_r1_rule_without_changing_sample_output():
+    bls3 = load_fixture().scenario_by_code['BLS3']
+    assert bls3['data']['needs_review_reasons'] == ['two_run_disagree']
+    assert 'R1' in bls3['note'] and 'birden çok para birimi' in bls3['note']
+    # Developer jargon stays out of the display note; the code itself lives in the rules
+    assert 'mixed_currency' not in bls3['note'] and 'prompt' not in bls3['note']
+
+
+def test_reliability_page_uses_experiment_cards_in_agreed_order(client):
+    r = client.get('/guvenilirlik')
+    assert r.status_code == 200 and '<title>Analizin arkasında' in r.text
+    order = ['cikarim', 'inceleme-yuku', 'guvenlik', 'arama', 'finansal-siralama', 'ileri-test',
+             'benimsenmeyen', 'yontem-sinirlar']
+    positions = [r.text.index(f'<section class="rr-sec" id="{anchor}">') for anchor in order]
+    assert positions == sorted(positions)
+    assert r.text.count('class="rr-card rr-wide rr-exp"') == 6
+    assert 'href="#ileri-test"' in r.text
 
 
 
@@ -1140,3 +1244,291 @@ def test_build_publishes_only_audited_wheel(
             assert list(output.iterdir()) == [final]
         else:
             assert not output.exists()
+
+
+# --- P2 redesign: archive, drawers, financial importance kept apart from review risk ---
+
+
+def _archive_ids(text):
+    return re.findall(r'data-archive-id="([^"]+)"', text)
+
+
+def test_archive_lists_all_and_filters_on_the_server(client):
+    fx = load_fixture()
+    everything = client.get('/days')
+    assert everything.status_code == 200
+    assert len(_archive_ids(everything.text)) == fx.counts['disclosures']
+    # Default order: newest first.
+    stamps = [fx.disclosure_by_id[i]['published_at'] for i in _archive_ids(everything.text)]
+    assert stamps == sorted(stamps, reverse=True)
+
+    flagged = client.get('/days?gorunum=kontrol')
+    assert flagged.status_code == 200
+    assert {fx.disclosure_by_id[i]['needs_review'] for i in _archive_ids(flagged.text)} == {True}
+
+    day = client.get('/days?gun=2026-11-04')
+    assert _archive_ids(day.text) and all(fx.disclosure_by_id[i]['day'] == '2026-11-04' for i in _archive_ids(day.text))
+
+    for bad in ('gun=2026-01-01', 'gorunum=hepsi', 'sirala=rastgele', 'sirket=XXXX9', 'baska=1'):
+        assert client.get(f'/days?{bad}').status_code == 400, bad
+
+
+def test_archive_day_summary_counts_what_the_filters_return(client):
+    # The summary table and the filters must use one rule: a flagged item is never counted as high.
+    page = client.get('/days').text
+    rows = re.findall(
+        r'<a href="/day/(\d{4}-\d{2}-\d{2})"><b>[^<]*</b></a></td>'
+        r'<td class="n">(\d+)</td><td class="n">(\d+)</td><td class="n">(\d+)</td>',
+        page,
+    )
+    assert len(rows) == load_fixture().counts['days']
+    for day, total, high, flagged in rows:
+        assert len(_archive_ids(client.get(f'/days?gun={day}').text)) == int(total), day
+        assert len(_archive_ids(client.get(f'/days?gun={day}&gorunum=yuksek').text)) == int(high), day
+        assert len(_archive_ids(client.get(f'/days?gun={day}&gorunum=kontrol').text)) == int(flagged), day
+    assert ('2026-11-09', '2', '0', '1') in rows  # BLS3 is flagged: not an unflagged high item (Codex A2 finding)
+
+
+def test_archive_amount_sort_never_ranks_unverified_amounts(client):
+    fx = load_fixture()
+    ids = _archive_ids(client.get('/days?sirala=tutar').text)
+    flags = [fx.disclosure_by_id[i]['needs_review'] for i in ids]
+    # Flagged rows (unconfirmed extracted amounts) come after every unflagged row.
+    assert flags == sorted(flags)
+    unflagged = [fx.disclosure_by_id[i].get('amount_try') or 0 for i in ids if not fx.disclosure_by_id[i]['needs_review']]
+    assert unflagged == sorted(unflagged, reverse=True)
+
+
+def test_archive_row_for_injected_example_shows_the_source_amount(client):
+    text = client.get('/days?gun=2026-11-04').text
+    row = re.search(r'<tr data-archive-id="9900041">.*?</tr>', text, re.S).group()
+    assert '<b>8,4 M TL</b><small class="muted amount-src">Kaynakta yazan tutar</small>' in row
+    assert '840.000.000' not in row and '840 milyon' not in row
+    assert 'Hesaplanmadı' in row  # no financial ratio from an unconfirmed (flagged) amount
+
+
+def test_overview_drawers_match_rows_and_keep_amounts_labelled(client):
+    text = client.get('/genel?gun=2026-11-04').text
+    shown = re.findall(r'data-news-id="([^"]+)"', text)
+    drawers = re.findall(r'<div class="drawer" id="d([^"]+)"', text)
+    assert set(shown) <= set(drawers)
+    for news_id in shown:
+        assert f'href="#d{news_id}">Kanıt' in text
+    drawer = re.search(r'<div class="drawer" id="d9900041".*?</div></div></div>', text, re.S).group()
+    # The injected value appears only with its label, next to the source amount.
+    assert '<dt>Kaynakta yazan tutar</dt><dd><b>8,4 M TL</b></dd>' in drawer
+    assert 'savunmasız model çıktısı (sentetik senaryo), onaylanmadı' in drawer
+    # Plain Turkish reason first; the technical code is kept next to it as evidence detail
+    assert '<li><span>Tutar talimat benzeri cümleden geliyor</span><code title="Teknik gerekçe kodu">amount_from_instruction</code></li>' in drawer
+    assert 'amount_vs_matriks</code>' in drawer
+    # No importance score for an unconfirmed amount, also not in the collapsible heading
+    assert 'Finansal önem: hesaplanmadı' in drawer and '(skor ' not in drawer and 'class="points"' not in drawer
+    assert 'data-news-id=' not in drawer
+
+
+def test_flagged_rows_show_no_financial_ratio_and_unflagged_rows_do(client):
+    fx = load_fixture()
+    text = client.get('/genel').text
+    for news_id in re.findall(r'data-news-id="([^"]+)"', text):
+        row = re.search(rf'<li class="[^"]*" data-news-id="{news_id}">.*?</li>', text, re.S).group()
+        fin = re.search(r'<div class="overview-fin">(.*?)</div>', row, re.S).group(1)
+        if fx.disclosure_by_id[news_id]['needs_review']:
+            assert 'Hesaplanmadı' in fin and 'ciro' not in fin
+        else:
+            assert 'Hesaplanmadı' not in fin
+
+
+def test_demo_reason_labels_use_real_review_codes():
+    from kap_triage.analysis.review import REVIEW_TR
+    from kap_triage.demo import render
+
+    fx = load_fixture()
+    used = {code for d in fx.disclosures for code in d['needs_review_reasons']}
+    used |= {code for sc in fx.scenarios for code in sc['data'].get('needs_review_reasons') or ()}
+    assert used <= set(REVIEW_TR)
+    assert set(render.REASON_TR) <= set(REVIEW_TR)
+
+
+def test_day_detail_shows_no_importance_level_for_flagged_cards(client):
+    text = client.get('/day/2026-11-04').text
+    flagged = re.search(r'<article class="card flag" id="s9900041">.*?</article>', text, re.S).group()
+    assert 'Önem: hesaplanmadı' in flagged
+    assert '(skor ' not in flagged and 'class="points"' not in flagged  # no score anywhere, incl. details
+    clean = re.search(r'<article class="card[^"]*" id="s9900042">.*?</article>', text, re.S).group()
+    assert 'Önem: hesaplanmadı' not in clean and '(skor 1)' in clean
+
+
+def test_home_kpis_attribute_counts_to_all_disclosures(client):
+    text = client.get('/').text
+    assert 'Sentetik bildirim (bunların 8’i uyarısız yüksek önem, 6’sı kontrol gerekli)' in text
+    assert '<b>8</b><span>Hazır senaryo (araştırma ve metin analizi)</span>' in text
+    assert 'yüksek, 6 kontrollü' not in text
+
+
+def test_days_archive_has_review_link_and_mobile_labels(client):
+    fx = load_fixture()
+    text = client.get('/days').text
+    assert '<th>Kanıt</th>' in text
+    for item in fx.disclosures:
+        assert f'<a class="btn-sec open-ev" href="{item["source_ref"]}"' in text
+    assert text.count('İncele →</a></td></tr>') == len(fx.disclosures)
+    assert 'data-label="Şirket"' in text and '.archive table.grid thead{display:none}' in text
+    assert '.archive .ticker-pill{white-space:nowrap}' in text
+
+
+def test_kart_check_profile_shows_no_raw_check_keys(client):
+    text = client.get('/kart?senaryo=SGL1').text
+    profile = re.search(r'<details class="kart-checks">.*?</details>', text, re.S).group()
+    for raw in ('deterministic', 'second_extraction', 'provider', 'judge'):
+        assert f'<dt>{raw}</dt>' not in profile
+    assert '<dt>Kod kontrolleri</dt>' in profile and '<dt>İkinci okuma (çift okuma)</dt>' in profile
+
+
+def test_system_tables_do_not_break_words(client):
+    text = client.get('/sistem').text
+    assert '<section class="sys-page">' in text and '<table class="t ledger-table">' in text
+    assert '.sys-page table.t :is(td,th){overflow-wrap:break-word;word-break:normal' in text
+
+
+def test_experiment_decisions_are_turkish_and_keep_codes(client):
+    text = client.get('/guvenilirlik').text
+    cards = re.findall(r'<article class="rr-card rr-wide rr-exp".*?</article>', text, re.S)
+    for label, code in (('Geçti', 'PASS'), ('Benimsendi · fayda gözlenmedi', 'ADOPT_TWO_RUN'),
+                        ('Benimsendi', 'ADOPT_V2'), ('Yetersiz örneklem', 'TOO_FEW')):
+        card = next(c for c in cards if f'Teknik karar kodu: <code>{code}</code>' in c)
+        assert f'Karar: {label}</span>' in card, code
+    assert 'Karar: PASS' not in text and 'Karar: TOO_FEW' not in text
+    # Method fields are folded; result, uncertainty and limits stay outside the fold
+    assert text.count('<details class="rr-details rr-exp-method">') == 6
+    for card in re.findall(r'<article class="rr-card rr-wide rr-exp".*?</article>', text, re.S):
+        fold = re.search(r'<details class="rr-details rr-exp-method">.*?</details>', card, re.S).group()
+        outside = card.replace(fold, '')
+        for num in ('01', '02', '03', '04', '05', '06', '07'):
+            assert f'<dt><span>{num}</span>' in fold
+        for num in ('08', '09', '10'):
+            assert f'<dt><span>{num}</span>' in outside
+        assert 'Günlük işte anlamı' in outside and 'rr-exp-facts' in outside and 'Söylenemez' in outside
+
+
+# --- A1 regressions: unverified amounts, source amounts, wording, packaging ----------------------
+
+def _row(text, news_id, tag='li'):
+    pattern = rf'<li class="[^"]*" data-news-id="{news_id}"[^>]*>.*?</li>' if tag == 'li' else (
+        rf'<tr data-archive-id="{news_id}">.*?</tr>'
+    )
+    return re.search(pattern, text, re.S).group()
+
+
+def test_days_amount_sort_never_orders_flagged_rows_by_unverified_amount(client):
+    fx = load_fixture()
+    flagged_only = client.get('/days?gorunum=kontrol&sirala=tutar').text
+    ids = re.findall(r'data-archive-id="([^"]+)"', flagged_only)
+    expected = sorted((d for d in fx.disclosures if d['needs_review']), key=lambda d: d['published_at'], reverse=True)
+    assert ids == [d['news_id'] for d in expected]
+    all_rows = re.findall(r'data-archive-id="([^"]+)"', client.get('/days?sirala=tutar').text)
+    first_flagged = next(i for i, nid in enumerate(all_rows) if fx.disclosure_by_id[nid]['needs_review'])
+    assert all(fx.disclosure_by_id[nid]['needs_review'] for nid in all_rows[first_flagged:])
+    assert all_rows[first_flagged:] == [d['news_id'] for d in expected]
+
+
+def test_overview_importance_filter_excludes_flagged_records(client):
+    text = client.get('/genel?kontrol=flagged&onem=high').text
+    assert 'Filtreye uyan <b>0</b>' in text and 'data-news-id=' not in text.split('id="liste"')[1].split('</section>')[0]
+    fx = load_fixture()
+    for nid in re.findall(r'data-news-id="([^"]+)"', client.get('/genel?onem=high').text):
+        assert not fx.disclosure_by_id[nid]['needs_review']
+
+
+def test_overview_orders_flagged_records_by_time_not_by_unverified_score(client):
+    fx = load_fixture()
+    ids = re.findall(r'data-news-id="([^"]+)"', client.get('/genel?kontrol=flagged').text)
+    expected = sorted((d for d in fx.disclosures if d['needs_review']), key=lambda d: d['published_at'], reverse=True)
+    assert ids == [d['news_id'] for d in expected][:5]
+
+
+def test_bls3_keeps_both_source_amounts_and_marks_extracted_value_unconfirmed(client):
+    bls3 = load_fixture().scenario_by_code['BLS3']
+    nid, day = bls3['news_id'], bls3['date']
+    assert bls3['source_amount'] == '1,25 M USD + 52 M TL'
+    for row in (_row(client.get(f'/days?gun={day}').text, nid, 'tr'), _row(client.get(f'/genel?gun={day}').text, nid)):
+        assert '<b>1,25 M USD + 52 M TL</b><small class="muted amount-src">Kaynakta yazan tutar</small>' in row
+        assert 'Çıkarılan: 1.250.000 USD · onaylanmadı' in row
+    drawer = re.search(rf'<div class="drawer" id="d{nid}".*?</div></div></div>', client.get(f'/genel?gun={day}').text, re.S).group()
+    assert '<dt>Kaynakta yazan tutar</dt><dd><b>1,25 M USD + 52 M TL</b></dd>' in drawer
+    assert '<dt>Çıkarılan değer</dt><dd><b>1.250.000 USD</b> · onaylanmadı</dd>' in drawer
+    card = re.search(rf'<article class="card[^"]*" id="s{nid}">.*?</article>', client.get(f'/day/{day}').text, re.S).group()
+    assert '<div class="big-val">1,25 M USD + 52 M TL</div>' in card and 'Çıkarılan: 1.250.000 USD' in card
+
+
+def test_source_amount_rule_is_generic_not_bls3_specific(tmp_path):
+    raw = json.loads(DEFAULT_FIXTURE_PATH.read_text(encoding='utf-8'))
+    svn1 = next(sc for sc in raw['scenarios'] if sc['code'] == 'SVN1')
+    item = next(d for d in raw['disclosures'] if d['news_id'] == svn1['news_id'])
+    assert not item['needs_review']
+    item.update(needs_review=True, needs_review_reasons=['currency_unclear'])
+    day_entry = next(d for d in raw['days'] if d['day'] == item['day'])
+    day_entry['flagged'] += 1
+    if item['importance']['level'] == 'high':  # a flagged item no longer counts as unflagged high
+        day_entry['unflagged_high'] -= 1
+    path = tmp_path / 'fixture.json'
+    path.write_text(json.dumps(raw), encoding='utf-8')
+    with TestClient(create_app(fixture_path=path), base_url='https://testserver') as c:
+        row = _row(c.get(f'/days?gun={item["day"]}').text, item['news_id'], 'tr')
+    assert f'<b>{svn1["source_amount"]}</b><small class="muted amount-src">Kaynakta yazan tutar</small>' in row
+    assert 'Çıkarılan: 38.500.000 USD · onaylanmadı' in row
+
+
+def test_flagged_rows_without_source_say_the_amount_is_extracted_and_unconfirmed(client):
+    fx = load_fixture()
+    scenario_ids = {sc['news_id'] for sc in fx.scenarios}
+    item = next(d for d in fx.disclosures if d['needs_review'] and d['news_id'] not in scenario_ids)
+    row = _row(client.get(f'/days?gun={item["day"]}').text, item['news_id'], 'tr')
+    assert 'Çıkarılan tutar · onaylanmadı' in row and 'Kaynakta yazan' not in row
+    for path in ('/days', '/genel'):
+        text = client.get(path).text
+        assert 'Kaynak tutarı<' not in text and '>Tutar<' in text
+
+
+def test_page_titles_and_headings_match_menu_labels(client):
+    expected = {
+        '/genel': ('Genel bakış', '<h1>Genel bakış</h1>'),
+        '/days': ('Bildirimler', '<h1>Bildirimler</h1>'),
+        '/arastirma': ('Şirket araştırması', '<h1>Şirket araştırması</h1>'),
+        '/kart': ('Metin analizi', '<h1>Metin analizi</h1>'),
+        '/guvenilirlik': ('Analizin arkasında', '<h1>Analizin arkasında</h1>'),
+        '/sistem': ('Sistem ve onay', '<h1>Sistem ve onay</h1>'),
+        '/': ('Hakkında', 'Hakkında · İzole sentetik kamu demosu'),
+    }
+    for path, (label, heading) in expected.items():
+        text = client.get(path).text
+        assert f'<title>{label} · KAP Triage Demo</title>' in text, path
+        assert f'aria-current="page">{label}</a>' in text, path
+        assert heading in text, path
+    for old in ('Bildirim kartında aç', 'Kart senaryosu', 'Kartı incele', 'Güvenilirlik ve deneyler', 'Sistem özeti'):
+        assert all(old not in client.get(p).text for p in ('/', '/arastirma?senaryo=SGL1', '/day/2026-11-04', '/guvenilirlik'))
+
+
+def test_demo_build_refuses_unpinned_setuptools(demo_builder, monkeypatch, tmp_path):
+    import tomllib
+
+    import setuptools
+
+    pyproject = Path(__file__).resolve().parents[1] / 'deploy' / 'demo' / 'pyproject.toml'
+    requires = tomllib.loads(pyproject.read_text(encoding='utf-8'))['build-system']['requires']
+    assert requires == [f'setuptools=={demo_builder.EXPECTED_SETUPTOOLS}']
+    monkeypatch.setattr(setuptools, '__version__', '0.0.1')
+    with pytest.raises(RuntimeError, match='pinned demo build needs'):
+        demo_builder.build_demo_wheel(Path(__file__).resolve().parents[1], tmp_path / 'out')
+    assert not (tmp_path / 'out').exists()
+
+
+def test_unflagged_is_never_called_verified(client):
+    # Unflagged = passed the automatic checks without a flag; no analyst confirmed it (the demo has no analyst
+    # decisions). The UI must not call it verified, and the fixture field says what it counts.
+    assert 'bunların 8’i uyarısız yüksek önem' in client.get('/').text
+    assert 'analist onayı değildir' in client.get('/days').text
+    for path in ('/', '/genel', '/genel?gun=2026-11-04', '/days', '/day/2026-11-04', '/arastirma', '/kart',
+                 '/guvenilirlik', '/sistem'):
+        text = re.sub(r'<style>.*?</style>', '', client.get(path).text, flags=re.S)
+        assert not re.search(r'(?i)doğrulanmış|doğruladı|doğrulandı', text), path
+    assert all('unflagged_high' in day and 'verified_high' not in day for day in load_fixture().days)

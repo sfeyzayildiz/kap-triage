@@ -2,6 +2,7 @@
 checks, error pages, the theme cookie, the JSON API and the kap-kart page with a fake model."""
 
 import html
+import re
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -459,3 +460,16 @@ def test_desks_compat_route_and_guards(monkeypatch, clean_data_dir):
     for path in ('/api/desks/2026-11-10', '/api/desks/latest', '/api/v1/desks/2026-11-10'):
         r_win = client.get(path, headers={'Host': 'panel:8765'})
         assert r_win.status_code == 503 and r_win.json() == {'error': 'collection window', 'retry_after': '23:50'}
+
+
+def test_header_badge_names_the_data_source(monkeypatch):
+    import kap_triage.web.panel as panel
+
+    real = client.get('/guvenilirlik').text
+    assert '<span class="env-pill real"' in real and 'GERÇEK · Matriks</span>' in real
+    assert 'ÖRNEK VERİ' not in real
+    monkeypatch.setattr(panel, 'SAMPLE', True)
+    sample = client.get('/guvenilirlik').text
+    assert 'ÖRNEK VERİ · gerçek veri yok</span>' in sample and 'GERÇEK · Matriks' not in sample
+    # The theme label replacement still finds the button inside the new top-actions group
+    assert re.search(r'>Tema: (Açık|Koyu|Sistem)</a></div>', sample)

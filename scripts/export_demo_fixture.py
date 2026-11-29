@@ -132,7 +132,12 @@ def build_fixture() -> dict:
                     {
                         'day': day,
                         'total': len(items),
-                        'high': sum(1 for it in items if it['importance']['level'] == 'high'),
+                        # Same rule as the UI: a high level counts only when the automatic checks raised
+                        # no flag. Unflagged is not analyst-confirmed: the demo has no analyst decisions.
+                        'unflagged_high': sum(
+                            1 for it in items
+                            if not it['importance']['needs_review'] and it['importance']['level'] == 'high'
+                        ),
                         'flagged': sum(1 for it in items if it['importance']['needs_review']),
                     }
                 )
@@ -239,6 +244,8 @@ def build_fixture() -> dict:
             'verification_ledger': [dict(entry) for entry in system_data.VERIFICATION_LEDGER],
             'unmeasured_ops': [list(row) for row in system_data.UNMEASURED_OPS],
             'governance_limits_note': system_data.GOVERNANCE_LIMITS_NOTE,
+            'automation_boundary': [dict(row) for row in system_data.AUTOMATION_BOUNDARY],
+            'approval_flow': {key: [list(step) for step in steps] for key, steps in system_data.APPROVAL_FLOW.items()},
         }
 
         return {

@@ -1,0 +1,615 @@
+"""Extraction-bound decisions and financial visibility on synthetic records and temporary review logs."""
+
+import ast
+import inspect
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import Mock
+
+import pytest
+from bs4 import BeautifulSoup
+from fastapi.testclient import TestClient
+
+import kap_triage.web.app as app_module
+import kap_triage.web.chat as chat
+import kap_triage.web.panel as panel
+from kap_triage import review_state
+from kap_triage.analysis import morning
+from kap_triage.analysis.importance import score
+from kap_triage.assistant import agent
+from kap_triage.web import charts, form, watchlist
+
+DAY = '2026-11-02'
+LOCAL = 'http://127.0.0.1:8765'
+
+
+def flagged(nid='501', amount=60_000_000.0, **extra):
+    """A flagged extraction with real importance reasons: turnover ratio 75 %, foreign currency, long contract."""
+    return {
+        'news_id': nid,
+        'symbol': 'SYN' + nid[-1],
+        'kap_url': f'https://www.kap.org.tr/tr/Bildirim/ornek-{nid}',
+        'published_at': f'{DAY} 10:00:00',
+        'amount': amount,
+        'currency': 'USD',
+        'event_type': 'contract',
+        'is_revision': False,
+        'previous_amount': None,
+        'duration': '3 yıl',
+        'importance': {
+            'score': 6,
+            'level': 'high',
+            'kind': 'new',
+            'amount_try': amount * 40,
+            'needs_review': True,
+            'needs_review_reasons': ['amount_vs_matriks'],
+            'reasons': [
+                {'code': 'size_vs_revenue', 'ratio': 0.75, 'source': 'own', 'points': 4},
+                {'code': 'foreign_currency', 'currency': 'USD', 'points': 1},
+                {'code': 'long_contract', 'years': 3.0, 'points': 1},
+            ],
+        },
+        **extra,
+    }
+
+
+def decision(item, kind='confirm', **extra):
+    return {
+        'news_id': item['news_id'],
+        'day': DAY,
+        'decision': kind,
+        'note': '',
+        'at': '2026-11-03T09:00:00',
+        'extraction': review_state.extraction_key(item),
+        'extraction_id': review_state.extraction_id(item),
+        **extra,
+    }
+
+
+def test_extraction_key_holds_every_extracted_field_importance_reads():
+    # importance.score reads these fields of the extraction; a change in any of them can change points
+    base = {'amount': 3e7, 'currency': 'USD', 'is_revision': True, 'previous_amount': 1e7, 'duration': '5 yıl'}
+    reference = score(base, 40.0, None, 0)
+    assert reference['score'] == 3  # increase 2e7 USD x 40 = 8e8 TL (1) + foreign currency (1) + long contract (1)
+    for field, other in (
+        ('amount', 9e7),
+        ('currency', 'EUR'),
+        ('is_revision', False),
+        ('previous_amount', 2.9e7),
+        ('duration', '1 yıl'),
+    ):
+        changed = score({**base, field: other}, 40.0 if field != 'currency' else 41.0, None, 0)
+        assert changed != reference, field
+        assert field in review_state.EXTRACTION_FIELDS
+    assert 'event_type' in review_state.EXTRACTION_FIELDS  # shown on the card as "Tür"
+    assert set(review_state.extraction_key(flagged())) == set(review_state.EXTRACTION_FIELDS)
+
+
+@pytest.mark.parametrize(
+    'field, value',
+    [
+        ('amount', 61_000_000.0),
+        ('currency', 'EUR'),
+        ('event_type', 'tender'),
+        ('is_revision', True),
+        ('previous_amount', 1.0),
+        ('duration', '5 yıl'),
+    ],
+)
+def test_a_decision_on_other_extracted_values_decides_nothing(field, value):
+    reviewed = flagged()
+    reviews = {'501': [decision(reviewed)]}
+    assert panel.verification_status(reviewed, reviews)[0] == 'confirmed'
+    assert panel.financial_level(reviewed, reviews) == 'high'
+    rebuilt = {**reviewed, field: value}
+    assert panel.decision_for(rebuilt, reviews) is None
+    code, label, _ = panel.verification_status(rebuilt, reviews)
+    assert code == 'pending' and label == 'Kontrol bekliyor (karar eski çıkarıma ait)'
+    assert panel.financial_level(rebuilt, reviews) is None
+
+
+def test_stale_confirm_counts_as_pending_everywhere_in_the_ui():
+    reviewed = flagged()
+    rebuilt = flagged(amount=600_000_000.0)  # the day was rebuilt with another amount after the confirm
+    reviews = {'501': [decision(reviewed)]}
+    other = flagged('502')
+    items = [rebuilt, other]
+
+    assert panel.filter_overview_items(items, reviews, {'onem': 'high'}) == []
+    assert [i['news_id'] for i in panel.filter_overview_items(items, reviews, {'kontrol': 'pending'})] == ['501', '502']
+    assert panel.overview_priority(items, reviews)['news_id'] in ('501', '502')
+    assert panel.verification_status(panel.overview_priority([rebuilt], reviews), reviews)[0] == 'pending'
+    assert panel.day_counts(items, reviews)['done'] == 0
+    assert panel.day_counts([reviewed], reviews)['done'] == 1
+
+    ov = panel.render_overview({DAY: panel.day_counts(items, reviews)}, items, reviews, [], {}, selected_day=DAY)
+    assert '<b>0</b><span>Yüksek önem</span>' in ov and '<b>2</b><span>Analist kontrolü bekleyen</span>' in ov
+    featured = BeautifulSoup(ov, 'html.parser').select_one('article[aria-labelledby="overview-priority-title"]')
+    assert 'status-pending' in featured['class'] and 'İnsan incelemesi gerekli' in featured.text
+
+    day_html = panel.render_day(DAY, [rebuilt], {}, {}, reviews)
+    assert 'kontrol edilen 0' in day_html and 'Kontrol edildi' not in day_html
+    assert 'name="decision"' in day_html and 'başka çıkarılan değerlere ait' in day_html
+    assert 'kontrol et (karar eski çıkarıma ait)' in panel.look_first_box([rebuilt], reviews)
+
+    # history views keep every record: the old decision is still counted there
+    rows = panel.review_rows(reviews, load=lambda d: [rebuilt])
+    assert [r['news_id'] for r, _ in rows] == ['501']
+    assert panel.reason_stats(reviews, load=lambda d: [rebuilt]) != {}
+
+
+def test_matching_confirm_and_legacy_records():
+    item = flagged()
+    assert panel.verification_status(item, {'501': [decision(item)]})[:2] == ('confirmed', 'Analist onayladı')
+    assert panel.verification_status(item, {'501': [decision(item, 'reject')]})[0] == 'rejected'
+    legacy = {k: v for k, v in decision(item).items() if k != 'extraction_id'}  # A3 log records are readable but do not decide
+    assert panel.verification_status(item, {'501': [legacy]})[1] == 'Kontrol bekliyor (karar eski çıkarıma ait)'
+    assert panel.verification_status(item, {})[1] == 'Kontrol bekliyor'
+    assert panel.financial_level(item, {'501': [legacy]}) is None
+    # the stored copy goes through JSON and still matches
+    stored = json.loads(json.dumps(decision(item)))
+    assert panel.decision_for(item, {'501': [stored]}) is not None
+
+
+@pytest.mark.parametrize('kind', [None, 'reject', 'stale'])
+def test_no_points_or_turnover_ratio_without_a_financial_level(kind):
+    item = flagged()
+    reviews = {
+        None: {},
+        'reject': {'501': [decision(item, 'reject')]},
+        'stale': {'501': [decision(flagged(amount=1.0))]},
+    }[kind]
+    card = panel.render_item(item, DAY, reviews)
+    box = panel.look_first_box([item], reviews)
+    ov = panel.render_overview({DAY: panel.day_counts([item], reviews)}, [item], reviews, [], {}, selected_day=DAY)
+    row = BeautifulSoup(ov, 'html.parser').select_one('li.overview-record')
+    for text in (card, box, row.decode()):
+        assert not re.search(r'\d+ puan', text) and '%75,0' not in text and 'yıllık geliri' not in text
+        assert 'skor' not in text and 'Önem puanı:</b> 6' not in text
+    assert 'Önem gerekçeleri: hesaplanmadı' in card and 'Neden:' not in card
+    assert 'hesaplanmadı · çıkarım onaylanmadı' in row.text and 'Önem puanı:</b> hesaplanmadı' in row.decode()
+    assert 'yüksek önem' not in box
+
+
+def test_confirmed_and_unflagged_rows_keep_their_points_and_ratio():
+    item = flagged()
+    reviews = {'501': [decision(item)]}
+    card = panel.render_item(item, DAY, reviews)
+    assert 'Neden:' in card and '%75,0' in card and '(skor 6)' in card
+    ov = panel.render_overview({DAY: panel.day_counts([item], reviews)}, [item], reviews, [], {}, selected_day=DAY)
+    row = BeautifulSoup(ov, 'html.parser').select_one('li.overview-record')
+    assert '%75,0' in row.text and '(+4 puan)' in row.text
+    clean = {**item, 'importance': {**item['importance'], 'needs_review': False, 'needs_review_reasons': []}}
+    assert 'Neden:' in panel.render_item(clean, DAY, None) and '%75,0' in panel.look_first_box([clean], {})
+
+
+def test_research_page_needs_a_decision_on_the_saved_extraction(monkeypatch):
+    saved = flagged()
+    monkeypatch.setattr(morning, 'load_saved', lambda day: [saved])
+    hit = {key: saved[key] for key in ('news_id', 'published_at', 'symbol', 'kap_url')}
+
+    def explain(reviews):
+        return chat.render_explanations(agent.search_profiles([hit], {}, reviews=reviews))
+
+    confirmed = explain({'501': [decision(saved)]})
+    assert 'Analist onayladı' in confirmed and 'Analist doğruladı' not in confirmed
+    assert '6 · yüksek (sabah listesi kaydı)' in confirmed and '%75,0' in confirmed
+    for reviews in ({'501': [decision(flagged(amount=1.0))]}, {}):
+        out = explain(reviews)
+        assert 'Kayıtlı karar bulunamadı.' in out and 'Analist onayladı' not in out
+        assert 'hesaplanmadı · çıkarım onaylanmadı' in out and '6 · yüksek' not in out and '%75,0' not in out
+    rejected = explain({'501': [decision(saved, 'reject')]})
+    assert 'Analist çıkarımı hatalı buldu' in rejected and 'hesaplanmadı · çıkarım hatalı bulundu' in rejected
+    live_profiles = agent.search_profiles(
+        [hit], {}, saved, saved['importance'], reviews={'501': [decision(saved)]},
+    )
+    assert live_profiles[0]['financial'] is None and live_profiles[0]['review_status'] == 'pending'
+    live = chat.render_explanations(live_profiles)
+    assert '6 · yüksek' not in live and 'hesaplanmadı' in live and 'Analist onayladı' not in live
+
+
+@pytest.fixture
+def review_session(monkeypatch, tmp_path):
+    log = tmp_path / 'review_log.jsonl'
+    item = flagged()
+    items = [item]
+    documents = {'501': 'Sentetik kaynak. 60.000.000 USD tutarında sözleşme.'}
+    monkeypatch.setattr(panel, 'LOG_PATH', str(log))
+    monkeypatch.setattr(panel, 'available_days', lambda: [DAY])
+    monkeypatch.setattr(panel, 'load_day', lambda day: items if day == DAY else None)
+    monkeypatch.setattr(morning, 'load_saved', lambda day: items if str(day) == DAY else None)
+    monkeypatch.setattr(
+        panel, 'disclosure_texts', lambda ids, *args: {nid: documents[nid] for nid in ids if nid in documents},
+    )
+    monkeypatch.setattr(panel, 'load_sectors', dict)
+    monkeypatch.setattr(panel, 'load_symbols', lambda: {'SYN1'})
+    monkeypatch.setattr(charts, 'charts_for_items', lambda _: {})
+    monkeypatch.setattr(charts, 'chart_for_state', lambda _: '')
+    monkeypatch.setattr(chat, 'in_collection_window', lambda _: False)
+    monkeypatch.setattr(form, 'in_collection_window', lambda _: False)
+    monkeypatch.setattr(chat, 'HISTORY', [])
+    monkeypatch.setattr(form, 'LAST', {})
+    monkeypatch.setattr(watchlist, 'load', lambda: (['SYN1'], False))
+    with TestClient(app_module.app, base_url=LOCAL) as client:
+        yield client, items, log, documents
+
+
+def review_form(client):
+    form_html = BeautifulSoup(client.get(f'/day/{DAY}').text, 'html.parser').select_one('form[action="/review"]')
+    return {i['name']: i['value'] for i in form_html.select('input[type="hidden"]')}
+
+
+def submit(client, fields, **extra):
+    return client.post('/review', data={**fields, 'decision': 'confirm', **extra}, follow_redirects=False)
+
+
+def test_review_form_carries_the_context_the_analyst_saw(review_session):
+    client, items, log, docs = review_session
+    fields = review_form(client)
+    assert set(fields) == {'news_id', 'day', 'token'} and re.fullmatch(r'[0-9a-f]{64}', fields['token'])
+    snippet = panel.sources_for_items(items, documents=docs)['501']
+    _, expected = panel.review_context(items[0], DAY, document=docs['501'], source=snippet)
+    assert fields['token'] == expected
+    assert submit(client, fields, token='').status_code == 400 and not log.exists()
+    response = submit(client, fields)
+    assert response.status_code == 303 and response.headers['location'] == f'/day/{DAY}'
+    old_log = log.read_bytes()
+    stored = json.loads(old_log)
+    assert stored['extraction'] == review_state.extraction_key(items[0])
+    assert stored['extraction_id'] == review_state.extraction_id(items[0]) and stored['form_token'] == fields['token']
+    assert panel.verification_status(items[0], panel.load_reviews())[0] == 'confirmed'
+
+    items[0] = flagged(amount=600_000_000.0)
+    response = submit(client, fields, decision='reject')
+    assert response.status_code == 409 and 'karar kaydedilmedi' in response.text and log.read_bytes() == old_log
+    assert panel.verification_status(items[0], panel.load_reviews())[0] == 'pending'
+
+
+@pytest.mark.parametrize('field', ['reasons', 'flag', 'snippet', 'spans', 'document'])
+def test_changes_to_review_context_conflict(field, review_session, monkeypatch):
+    client, items, log, docs = review_session
+    fields = review_form(client)
+    if field in ('reasons', 'flag'):
+        importance = items[0]['importance']
+        if field == 'reasons':
+            importance['needs_review_reasons'] = ['currency_unclear']
+        else:
+            importance['needs_review'] = False
+    elif field == 'document':
+        before = panel.sources_for_items(items, documents=docs)
+        docs['501'] += ' Ek açıklama güncellendi.'
+        assert panel.sources_for_items(items, documents=docs) == before
+    else:
+        snippet, spans = panel.sources_for_items(items, documents=docs)['501']
+        source = (snippet + ' Değişti.', spans) if field == 'snippet' else (snippet, [(0, 2)])
+        monkeypatch.setattr(panel, 'sources_for_items', lambda *args, **kwargs: {'501': source})
+    assert submit(client, fields).status_code == 409
+    assert not log.exists()
+
+
+@pytest.mark.parametrize('outage', ['missing_document', 'night_window'])
+def test_evidence_outage_fails_closed(outage, review_session, monkeypatch):
+    client, _, log, docs = review_session
+    fields = review_form(client)
+    if outage == 'missing_document':
+        docs.clear()
+    else:
+        monkeypatch.setattr(chat, 'in_collection_window', lambda _: True)
+        unexpected_db_read = Mock(side_effect=AssertionError('night window must skip evidence reads'))
+        monkeypatch.setattr(panel, 'disclosure_texts', unexpected_db_read)
+    assert submit(client, fields).status_code == 503
+    assert not log.exists()
+
+
+def test_distinct_extractions_keep_their_own_latest_decisions(tmp_path):
+    log = tmp_path / 'review.jsonl'
+    x, y, z = flagged(), flagged(amount=1.0), flagged(amount=2.0)
+    for record in (decision(x), decision(y, 'reject'), {**decision(y), 'extraction_id': None}):
+        review_state.append_review(log, record)
+    reviews = review_state.load_reviews(log)
+    assert [review_state.status(i, reviews) for i in (x, y, z)] == ['confirmed', 'rejected', 'pending']
+    assert panel.verification_status(z, reviews)[1] == panel.STALE_PENDING_LABEL
+    assert panel.stats(log) == {'reviewed': 3, 'confirm': 2, 'reject': 1}
+    assert sum(panel.reason_stats(reviews, load=lambda _: [x])['amount_vs_matriks'].values()) == 3
+    assert len(panel.review_rows(reviews, load=lambda _: [x])) == 3
+
+
+def test_parallel_submissions_write_complete_records(review_session):
+    client, item, log, _ = review_session
+    fields = review_form(client)
+
+    def post(n):
+        with TestClient(app_module.app, base_url=LOCAL) as session:
+            return submit(session, fields, note=f'paralel {n}', decision='confirm' if n % 2 else 'reject').status_code
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert list(pool.map(post, range(12))) == [303] * 12
+    records = [json.loads(line) for line in log.read_bytes().splitlines()]
+    assert len(records) == 12 and {r['note'] for r in records} == {f'paralel {n}' for n in range(12)}
+    assert {r['extraction_id'] for r in records} == {review_state.extraction_id(item[0])}
+    assert {r['form_token'] for r in records} == {fields['token']}
+    assert review_state.decision_for(item[0], panel.load_reviews()) == records[-1]
+
+
+def test_publish_after_check_keeps_new_extraction_pending_until_reviewed(review_session, monkeypatch):
+    client, items, log, _ = review_session
+    fields = review_form(client)
+    x, y = items[0], flagged(amount=1.0)
+    write = panel.record_review
+    checked, publish, second_started = Event(), Event(), Event()
+    save = app_module.save_review
+
+    def pause_record(*args, **kwargs):
+        if kwargs['extraction'] is x:
+            checked.set()
+            assert publish.wait(5)
+        return write(*args, **kwargs)
+
+    def signal_submission(day, data):
+        if data.get('note') == 'new':
+            second_started.set()
+        return save(day, data)
+
+    def post(token, note):
+        with TestClient(app_module.app, base_url=LOCAL) as session:
+            return submit(session, token, note=note).status_code
+
+    monkeypatch.setattr(panel, 'record_review', pause_record)
+    monkeypatch.setattr(app_module, 'save_review', signal_submission)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old = pool.submit(post, fields, 'old')
+        try:
+            assert checked.wait(5)
+            items[0] = y
+            fresh = pool.submit(post, review_form(client), 'new')
+            assert second_started.wait(5)
+            assert review_state.status(y, panel.load_reviews()) == 'pending'
+        finally:
+            publish.set()
+        assert old.result(timeout=5) == fresh.result(timeout=5) == 303
+    assert [json.loads(line)['note'] for line in log.read_bytes().splitlines()] == ['old', 'new']
+    reviews = panel.load_reviews()
+    assert review_state.status(y, {'501': reviews['501'][:1]}) == 'pending'
+    assert review_state.status(y, reviews) == 'confirmed'
+    assert review_state.status(x, reviews) == 'confirmed'
+
+
+def test_day_jsonl_publication_is_atomic(tmp_path, monkeypatch):
+    monkeypatch.setattr(morning.settings, 'data_dir', tmp_path)
+    old, new = [[flagged(amount=n)] for n in (6.0, 8.0)]
+    for items in (old, new):
+        items[0].update(reaction={'status': 'too_early'}, history={'n': 0, 'n_updates': 0, 'last': None})
+    morning.save(DAY, old)
+    replace = morning.os.replace
+    observed = []
+
+    def observe(source, target):
+        if str(target).endswith('.jsonl'):
+            observed.append(morning.load_saved(DAY))
+            with open(source, encoding='utf-8') as staged:
+                assert [json.loads(line) for line in staged] == new
+        replace(source, target)
+        if str(target).endswith('.jsonl'):
+            observed.append(morning.load_saved(DAY))
+
+    monkeypatch.setattr(morning.os, 'replace', observe)
+    morning.save(DAY, new)
+    assert observed == [old, new]
+
+
+def test_short_append_preserves_previous_json_lines(tmp_path, monkeypatch):
+    log = tmp_path / 'review.jsonl'
+    review_state.append_review(log, decision(flagged()))
+    before = log.read_bytes()
+    write = review_state.os.write
+    monkeypatch.setattr(review_state.os, 'write', lambda fd, payload: write(fd, payload[:5]))
+    with pytest.raises(OSError, match='Incomplete'):
+        review_state.append_review(log, decision(flagged(), 'reject'))
+    assert log.read_bytes() == before
+
+
+# Each callable is exercised over the same input and the same visibility matrix.
+SURFACES = (
+    'day_card', 'look_first', 'featured', 'result', 'archive', 'revenue', 'kpi', 'filter',
+    'watchlist', 'research_list', 'saved_profile', 'assistant_morning', 'live_profile', 'live_brief',
+)
+
+
+@pytest.mark.parametrize('surface', SURFACES)
+@pytest.mark.parametrize('kind', ['pending', 'rejected', 'rejected_unflagged', 'stale', 'confirmed', 'clean'])
+def test_financial_visibility_across_surfaces(surface, kind, review_session, monkeypatch):
+    client, items, log, _ = review_session
+    item = items[0]
+    if kind in ('rejected_unflagged', 'clean'):
+        item['importance'].update(needs_review=False, needs_review_reasons=[])
+    if kind in ('rejected', 'rejected_unflagged', 'confirmed', 'stale'):
+        chosen = flagged(amount=1.0) if kind == 'stale' else item
+        review_state.append_review(log, decision(chosen, 'reject' if kind.startswith('reject') else 'confirm'))
+    reviews = panel.load_reviews()
+    hit = {key: item[key] for key in ('news_id', 'published_at', 'symbol', 'kap_url')}
+    day_stats = {DAY: panel.day_counts(items, reviews)}
+    overview = lambda: BeautifulSoup(client.get('/genel').text, 'html.parser')
+    is_live = surface in ('live_profile', 'live_brief')
+    eligible = kind in ('clean', 'confirmed') if not is_live else kind in ('clean', 'rejected_unflagged')
+
+    if surface == 'archive':
+        cells = BeautifulSoup(client.get('/days').text, 'html.parser').select('tbody td')
+        assert cells[2].text == ('1' if eligible else '0')
+        return
+    if surface == 'kpi':
+        result = next(k for k in overview().select('.kpi') if k.span.text == 'Yüksek önem')
+        assert result.b.text == ('1' if eligible else '0')
+        return
+    if surface == 'filter':
+        assert panel.filter_overview_items(items, reviews, {'onem': 'high'}) == (items if eligible else [])
+        assert day_stats[DAY]['done'] == int(kind in ('confirmed', 'rejected'))
+        return
+    if surface == 'assistant_morning':
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = [(1,)]
+        monkeypatch.setattr(agent.duckdb, 'connect', lambda *args, **kwargs: db)
+        body = agent.tool_morning({'day': DAY, 'explain': True, 'review_log': str(log)})['answer']
+    elif surface == 'live_profile':
+        body = chat.render_explanations(agent.search_profiles([hit], {}, item, item['importance'], reviews=reviews))
+    elif surface == 'live_brief':
+        body = agent.compose_brief(item['symbol'], {'latest': {'hit': hit, 'data': item, 'importance': item['importance']}})
+    elif surface == 'saved_profile':
+        body = chat.render_explanations(agent.search_profiles([hit], {}, reviews=reviews))
+    elif surface == 'watchlist':
+        body = overview().find('h2', string='Takip ettiklerin').parent.get_text(' ', strip=True)
+    else:
+        renderers = {
+            'day_card': lambda: panel.render_item(item, DAY, reviews),
+            'look_first': lambda: panel.look_first_box(items, reviews),
+            'featured': lambda: panel._render_featured_card(item, DAY, reviews),
+            'result': lambda: panel._render_result_item(item, DAY, reviews, {}),
+            'revenue': lambda: panel.revenue_bars_html(items, reviews),
+            'research_list': lambda: chat.render_company_research('SYN1', '', items, reviews),
+        }
+        body = renderers[surface]()
+
+    known_reasons = [morning.reason_text(reason) for reason in item['importance']['reasons']]
+    if eligible:
+        assert ('Yüksek önem' in body if surface in ('watchlist', 'research_list') else '%75,0' in body)
+    else:
+        assert not re.search(r'(?i)\byüksek\b|\bskor\b|\d+ puan|%75,0', body)
+        assert all(reason.casefold() not in body.casefold() for reason in known_reasons)
+
+
+@pytest.mark.parametrize('renderer', [
+    panel.render_item, panel.look_first_box, panel._render_featured_card, panel._render_result_item,
+    panel.render_index, panel.day_counts, panel.revenue_bars_html, panel.render_overview, panel.overview_order,
+    panel.filter_overview_items, chat.render_explanations, chat.render_company_research, form.render_body,
+    agent.render_assistant_morning, agent.search_profiles,
+])
+def test_renderers_do_not_read_raw_importance(renderer):
+    tree = ast.parse(inspect.getsource(renderer))
+    assert not any(isinstance(node, ast.Constant) and node.value == 'importance' and (
+        isinstance(parent, ast.Subscript) and parent.slice is node
+        or isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute) and parent.func.attr == 'get'
+    ) for parent in ast.walk(tree) for node in ast.iter_child_nodes(parent))
+
+
+@pytest.mark.parametrize('kind', ['rebuild', 'reject', 'removed', 'different_record', 'profile_race'])
+@pytest.mark.parametrize('page', ['chat', 'form'])
+def test_answer_history_rechecks_generation_snapshot(page, kind, review_session, monkeypatch):
+    client, items, log, _ = review_session
+    item = items[0]
+    fields = review_form(client)
+    assert submit(client, fields).status_code == 303
+    hit = {key: item[key] for key in ('news_id', 'published_at', 'symbol', 'kap_url')}
+
+    def answer(_):
+        profiles = agent.search_profiles([hit], {}, reviews=panel.load_reviews())
+        if kind == 'profile_race':
+            items[0] = flagged(amount=1.0)
+            review_state.append_review(log, decision(items[0]))
+        return {'answer': 'Önem: yüksek (skor 6) · %75,0', 'explanations': profiles}
+
+    if page == 'chat':
+        monkeypatch.setattr(chat, 'default_runner', answer)
+        post, url, payload = '/chat', '/', {'q': 'Sentetik soru'}
+    else:
+        monkeypatch.setattr(form, 'default_runner', answer)
+        monkeypatch.setattr(agent, 'load_context', lambda: {'symbols': set()})
+        post, url, payload = '/form', '/form?type=search', {'type': 'search', 'text': 'Sentetik soru'}
+
+    assert client.post(post, data=payload, follow_redirects=False).status_code == 303
+    if kind != 'profile_race':
+        assert '(skor 6)' in client.get(url).text
+    if kind == 'rebuild':
+        items[0] = flagged(amount=1.0)
+    elif kind == 'reject':
+        assert submit(client, fields, decision='reject').status_code == 303
+    elif kind == 'removed':
+        items.clear()
+    elif kind == 'different_record':
+        review_state.append_review(log, decision(flagged(amount=1.0)))
+    html = client.get(url).text
+    if kind == 'different_record':
+        assert chat.STALE_ANSWER not in html and '(skor 6)' in html
+    else:
+        assert chat.STALE_ANSWER in html and 'Yeniden sor' in html and f'/day/{DAY}#s501' in html
+        assert '(skor 6)' not in html and '%75,0' not in html and 'Finansal önem puanı' not in html
+
+
+def test_token_binds_identity_day_and_current_flag():
+    item = flagged()
+    evidence = {'source': ('Sentetik 60', [(9, 11)]), 'instruction': False, 'document': 'Sentetik 60'}
+    token = review_state.form_token(item, DAY, evidence)
+    assert token != review_state.form_token({**item, 'news_id': '502'}, DAY, evidence)
+    assert token != review_state.form_token(item, '2026-11-03', evidence)
+    clean = {**item, 'importance': {**item['importance'], 'needs_review': False}}
+    assert token != review_state.form_token(clean, DAY, evidence)
+    assert token != review_state.form_token(item, DAY, {**evidence, 'instruction': True})
+
+
+def test_log_locks_and_syncs_the_complete_append(tmp_path, monkeypatch):
+    log = tmp_path / 'review.jsonl'
+    events = []
+    open_fd, flock, write, sync = review_state.os.open, review_state.fcntl.flock, review_state.os.write, review_state.os.fsync
+
+    def opened(path, flags, mode=0o777, **kwargs):
+        if path == log:
+            events.append(('append', flags))
+        return open_fd(path, flags, mode, **kwargs)
+
+    def locked(fd, operation):
+        events.append(('lock', operation))
+        return flock(fd, operation)
+
+    def written(fd, payload):
+        events.append(('write', json.loads(payload)))
+        return write(fd, payload)
+
+    def synced(fd):
+        events.append(('sync', fd))
+        return sync(fd)
+
+    monkeypatch.setattr(review_state.os, 'open', opened)
+    monkeypatch.setattr(review_state.fcntl, 'flock', locked)
+    monkeypatch.setattr(review_state.os, 'write', written)
+    monkeypatch.setattr(review_state.os, 'fsync', synced)
+    record = decision(flagged())
+    with review_state.review_lock(log):
+        review_state.append_review(log, record)
+    assert review_state.load_reviews(log) == {'501': [record]}
+    assert [name for name, _ in events] == ['lock', 'append', 'lock', 'write', 'sync', 'lock']
+    assert events[0][1] == events[2][1] == review_state.fcntl.LOCK_EX
+    assert events[-1][1] == review_state.fcntl.LOCK_SH
+    assert events[1][1] & review_state.os.O_APPEND
+    assert events[3][1] == record
+
+
+def test_legacy_mcp_morning_keeps_its_review_marker_and_original_text(review_session, monkeypatch):
+    _, items, _, _ = review_session
+    items[0].update(reaction={'status': 'too_early'}, history={'n': 0, 'n_updates': 0, 'last': None})
+    db = Mock()
+    db.execute.return_value.fetchall.return_value = [(1,)]
+    monkeypatch.setattr(agent.duckdb, 'connect', lambda *args, **kwargs: db)
+    monkeypatch.setattr(agent, 'answer_reviews', Mock(side_effect=AssertionError('MCP must not read the review log')))
+    body = agent.tool_morning({'day': DAY})
+    assert body == morning.render(DAY, items)
+    assert '(skor 6)' in body and '%75,0' in body and 'KONTROL ET' in body
+
+
+@pytest.mark.parametrize('changed', ['live', 'saved'])
+def test_live_history_tracks_cached_extraction_and_saved_counterpart(changed, review_session, monkeypatch):
+    _, items, _, _ = review_session
+    item = items[0]
+    hit = {key: item[key] for key in ('news_id', 'published_at', 'symbol', 'kap_url')}
+    live = {key: value for key, value in item.items() if key != 'importance'}
+    live['needs_review'] = False
+    cache = {'501': live}
+    monkeypatch.setattr(agent, '_CARDS', cache)
+    view = {**item['importance'], 'needs_review': False}
+    profiles = agent.search_profiles([hit], {}, live, view, reviews={})
+    context = chat.answer_context({'explanations': profiles})
+    assert chat.answer_is_current(context)
+    if changed == 'live':
+        cache['501'] = {**live, 'amount': 1.0}
+    else:
+        items[0] = flagged(amount=1.0)
+    assert not chat.answer_is_current(context)

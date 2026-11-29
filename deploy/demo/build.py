@@ -33,8 +33,13 @@ ALLOWED_PACKAGE_FILES = frozenset(
         'kap_triage/web/demo_render.py',
         'kap_triage/web/reliability.py',
         'kap_triage/web/reliability_data.py',
+        'kap_triage/web/ui.py',
     }
 )
+
+# The build imports setuptools from the running environment (it does not read build-system.requires),
+# so the exact version is checked here. Keep it equal to deploy/demo/pyproject.toml.
+EXPECTED_SETUPTOOLS = '84.2.1'
 
 EXPECTED_REQUIRES_DIST = frozenset({'fastapi==0.160.0', 'uvicorn==0.37.0'})
 EXPECTED_NAME = 'kap-triage-demo'
@@ -169,8 +174,13 @@ def _copy_build_input(repo_root: Path, relative: Path, target: Path) -> None:
 
 def build_demo_wheel(repo_root: Path, out_dir: Path) -> Path:
     """Stage allowlisted files into a temporary directory, build the wheel, and audit it."""
+    import setuptools
     from setuptools import build_meta
 
+    if setuptools.__version__ != EXPECTED_SETUPTOOLS:
+        raise RuntimeError(
+            f'setuptools {setuptools.__version__} found; the pinned demo build needs {EXPECTED_SETUPTOOLS}'
+        )
     repo_root = repo_root.resolve()
     out_dir = out_dir.resolve()
 

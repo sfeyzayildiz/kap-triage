@@ -3,6 +3,9 @@
 zero denominator, overlapping points), and aggregate parity with layer-attribution CLI.
 """
 
+from pathlib import Path
+import re
+
 from kap_triage.analysis.evidence import attribution_report
 from kap_triage.web import reliability as rel
 from kap_triage.web import reliability_data as RD
@@ -169,3 +172,207 @@ def test_reliability_data_matches_layer_attribution_cli():
         for trk in ('two_read_a', 'two_read_b'):
             assert g[trk]['reviewed'] == sub[trk]['baseline']['reviewed']
             assert g[trk]['silent_errors'] == sub[trk]['baseline']['silent_errors']
+
+
+# --- Demo report: experiment identity cards ----------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+MONTHS_TR = {10: 'Ekim', 11: 'Kasım'}
+
+
+def test_demo_report_order_fields_and_figure_numbers():
+    body = rel.render_demo_report()
+    assert '<script' not in body and '<h1>Analizin arkasında</h1>' in body
+
+    # Sections appear in the agreed order and every jump link targets a real section
+    positions = [body.index(f'<section class="rr-sec" id="{href[1:]}">') for href, _ in RD.DEMO_REPORT_SECTIONS]
+    assert positions == sorted(positions)
+    for href, label in RD.DEMO_REPORT_SECTIONS:
+        assert f'<a class="rr-jump" href="{href}">{label}</a>' in body
+    assert [c['anchor'] for c in RD.EXPERIMENT_CARDS] == [
+        'cikarim', 'inceleme-yuku', 'guvenlik', 'arama', 'finansal-siralama', 'ileri-test',
+    ]
+
+    # Every card carries the same ten fields, numbered 01-10
+    total = len(RD.EXPERIMENT_CARDS)
+    assert body.count('class="rr-card rr-wide rr-exp"') == total
+    for i, (_, label) in enumerate(RD.EXPERIMENT_FIELDS, start=1):
+        assert body.count(f'<dt><span>{i:02d}</span>{label}</dt>') == total
+    for i in range(1, total + 1):
+        assert f'DENEY {i} / {total}' in body
+
+    # Evidence figures are numbered in reading order
+    nums = re.findall(r'<span class="rr-num">(\d\d)</span>', body)
+    assert nums == [f'{i:02d}' for i in range(1, 10)]
+
+    # The panel report keeps its own layout and numbering
+    assert 'rr-exp' not in rel.render_body('')
+
+
+def test_experiment_cards_complete_and_rule_dates_match_rule_files():
+    keys = {k for k, _ in RD.EXPERIMENT_FIELDS if k != 'conclusion'} | {'can', 'cannot', 'analyst', 'title', 'rule'}
+    for card in RD.EXPERIMENT_CARDS:
+        assert all(isinstance(card[k], str) and card[k].strip() for k in keys), card['anchor']
+        rule_text = (ROOT / card['rule']).read_text(encoding='utf-8')
+        match = re.search(r'^Date: (\d{4})-(\d{2})-(\d{2})', rule_text, re.M)
+        assert match, card['rule']
+        y, m, d = (int(x) for x in match.groups())
+        assert f'{d} {MONTHS_TR[m]} {y}' in card['criterion'], card['anchor']
+
+
+def test_experiment_card_numbers_come_from_one_source():
+    cards = {c['anchor']: dict(c['facts']) for c in RD.EXPERIMENT_CARDS}
+    ratio = lambda k, n: f'{k}/{n}'
+
+    m = RD.SET_C_MATRIX
+    assert cards['cikarim']['Sessiz hata'] == ratio(m['silent_errors'], m['n'])
+    assert cards['cikarim']['İnsana gönderildi'] == ratio(m['reviewed'], m['n'])
+    assert cards['cikarim']['Otomatik geçenlerde risk'] == ratio(m['silent_errors'], m['automatic'])
+    assert cards['cikarim']['%95 üst sınır'] == rel.pct(rel.upper95(1, 100))
+
+    d_all = RD.SET_D_AB_RU['groups'][0]
+    assert d_all['key'] == 'all'
+    assert cards['inceleme-yuku']['İşaret, okuma A'] == ratio(d_all['a']['reviewed'], d_all['n'])
+    assert cards['inceleme-yuku']['İşaret, okuma B'] == ratio(d_all['b']['reviewed'], d_all['n'])
+    summary = RD.SET_D_AB_RU['two_read_summary']
+    assert cards['inceleme-yuku']['Okumalar uyuşmadı'] == summary['disagree'].replace(' ', '')
+    assert cards['inceleme-yuku']['Yeni işaret maliyeti'] == summary['new_flags_over_a'].replace(' ', '')
+
+    layered = RD.PROMPT_INJECTION['series'][-1]
+    assert cards['guvenlik']['Sessiz saldırı, savunmasız'] == ratio(layered['before'], layered['n'])
+    assert cards['guvenlik']['Sessiz saldırı, savunmalı'] == ratio(layered['after'], layered['n'])
+    assert cards['guvenlik']['%95 üst sınır'] == rel.pct(rel.upper95(0, 18))
+    load = RD.PROMPT_INJECTION['extra_flag_load']
+    assert cards['guvenlik']['Gerçek metinde ek işaret'] == ratio(load['k'], load['n'])
+
+    hit1, _, hit5 = RD.RAG_RETRIEVAL['set_d_paired']
+    assert cards['arama']['İlk sırada, yalnız embedding'] == ratio(hit1['embed'], hit1['n'])
+    assert cards['arama']['İlk sırada, yeniden sıralama'] == ratio(hit1['rerank'], hit1['n'])
+    assert cards['arama']['İlk 5’te, yeniden sıralama'] == ratio(hit5['rerank'], hit5['n'])
+
+    v1, v2, amount = RD.FINANCIAL_RANKING['round2']
+    assert cards['finansal-siralama']['AUC, sıralama v2'] == rel.fmt_num(v2['auc'], 3)
+    assert cards['finansal-siralama']['AUC, sıralama v1'] == rel.fmt_num(v1['auc'], 3)
+    assert cards['finansal-siralama']['Günün ilk tercihi, v2'] == f'{rel.fmt_num(v2["top1"])}/{v2["top1_n"]}'
+    assert cards['finansal-siralama']['Yalnız tutar'].startswith(rel.fmt_num(amount['auc'], 3))
+
+    fp = RD.FINANCIAL_RANKING['forward_pilot']
+    assert cards['ileri-test']['Mühürlü gün'] == str(fp['days'])
+    assert cards['ileri-test']['Bildirim (önce bak / diğer)'] == f'{fp["look_first"]} / {fp["other"]}'
+    assert cards['ileri-test']['|AR| farkı'] == f'{rel.fmt_num(fp["mean_abs_ar_diff"], 2)} puan'.replace('-', '−')
+    assert cards['ileri-test']['Tek yönlü p'] == rel.fmt_num(fp['p_value'], 2)
+
+    # The same results as written in docs/results.md (the published one-page summary)
+    results = (ROOT / 'docs' / 'results.md').read_text(encoding='utf-8')
+    for published in (
+        '1 silent error (95% upper 4.7%), 11 flagged',
+        'disagree 3/50; new flags over run a **0/50**',
+        'silent **9 → 0** (95% upper 15.3%); 3/200 false alarms',
+        'top 1 15 → **17**, top 5 **20/20**, +0.7 s',
+        'AUC 0.877 vs v1 0.792; top pick 11 vs 5.5 of 12; amount alone 0.953, 12/12',
+        'mean absolute AR difference -1.87 points (p 0.85)',
+    ):
+        assert published in results
+
+
+def test_demo_report_avoids_forbidden_claims():
+    text = rel.render_demo_report().casefold()
+    # Set C's measured 89/100 automatic coverage may appear in the risk-coverage table; a live
+    # "straight-through" rate may not.
+    for phrase in ('leave-one-out', 'hybrid rag', 'hibrit rag', 'straight-through', 'doğrudan geçiş',
+                   'bilimsel doğrulama', 'güç analizi gösterdi'):
+        assert phrase not in text, phrase
+    # Sample sizes without a recorded rationale say so instead of inventing one
+    assert sum('kaydedilmedi' in c['n_reason'] for c in RD.EXPERIMENT_CARDS) == 4
+
+
+def test_demo_report_statistical_wording_matches_records():
+    body = rel.render_demo_report()
+    cards = {c['anchor']: c for c in RD.EXPERIMENT_CARDS}
+    # Set A: measured raw agreement with denominators, no equivalence claim, no conflicting adjudicated values
+    alt = cards['cikarim']['alternatives']
+    assert '91/100' in alt and '92/100' in alt and '89/100' in alt and 'anlamlılık testi yapılmadı' in alt
+    for stale in ('aynı ham doğruluk', '96/99', '94/97', '95/97'):
+        assert stale not in body
+    # Clopper-Pearson: a confidence bound, not a probability statement about the true rate
+    assert 'olasılıkla %4,7’nin altında olduğu' not in body and 'büyük olasılıkla' not in body
+    assert '“gerçek oran %95 olasılıkla %4,7’nin altında” anlamına gelmez' in body
+    # Set D: the pre-registered primary benefit (run A as base) was not observed; run B is secondary
+    d = cards['inceleme-yuku']
+    assert 'birincil fayda ölçüsü (A okuması tabanlı) gözlenmedi' in d['result']
+    assert 'Ayrı ikincil rapor (B okuması tabanlı' in d['result']
+    assert 'görünür oldu' not in body and 'görünür hâle geldi' not in body
+    assert 'birincil fayda gözlenmedi' in d['decision_meaning']
+
+
+def test_set_d_decision_separates_cost_rule_from_observed_benefit():
+    body = rel.render_demo_report()
+    card = re.search(r'<article class="rr-card rr-wide rr-exp" aria-labelledby="exp-inceleme-yuku">.*?</article>',
+                     body, re.S).group()
+    # Warning tone, not the green "ok" badge; the original decision code is kept
+    assert '<span class="rr-st st-unav">Karar: Benimsendi · fayda gözlenmedi</span>' in card
+    assert 'st-ok' not in card and 'Teknik karar kodu: <code>ADOPT_TWO_RUN</code>' in card
+    meaning = next(c for c in RD.EXPERIMENT_CARDS if c['anchor'] == 'inceleme-yuku')['decision_meaning']
+    assert 'maliyet eşiklerinin aşılmadığını' in meaning and 'bilimsel bir fayda gözlendiğini göstermez' in meaning
+    assert '0 = 0 ile karşılandı' in meaning and 'bu bir fayda gözlemi değildir' in meaning
+    # No wording that reads the satisfied rule as success
+    for phrase in ('eşikler sağlandı', 'Kural eşikleri sağlandı', '0/0 durumunda da sağlanır;'):
+        assert phrase not in card
+    # Primary (run A) and secondary (run B) results are stated apart, in that order
+    result = next(c for c in RD.EXPERIMENT_CARDS if c['anchor'] == 'inceleme-yuku')['result']
+    primary = result.index('birincil fayda ölçüsü (A okuması tabanlı) gözlenmedi')
+    secondary = result.index('Ayrı ikincil rapor (B okuması tabanlı, birincil ölçünün yerine geçmez)')
+    assert primary < secondary and '(1/1)' in result[secondary:] and '(1/1)' not in result[:secondary]
+
+
+def test_each_number_names_what_it_measures():
+    # Codex A2 findings: two Set A measures on one page, the full ordering rule, and Set C's setup on /sistem.
+    from kap_triage.web.system_data import AUTOMATION_BOUNDARY
+
+    limitation = RD.SILENT_ERROR_SETS['limitation']
+    assert 'held-out değildir' in limitation and 'iki ayrı ölçüdür' in limitation
+    assert 'ham tutar uyumu' in limitation and 'sessiz hata' in limitation
+    ordering = next(card for card in RD.EXPERIMENT_CARDS if card.get('decision_code') == 'ADOPT_V2')
+    assert 'AUC(v2) ≥ AUC(v1) − 0,02' in ordering['criterion']
+    assert '0,877 ≥ 0,772' in ordering['result']  # 0,792 − 0,02 = 0,772: the condition held
+    extraction = next(step for step in AUTOMATION_BOUNDARY if step['step'] == 'Çıkarım ve doğrulama')
+    assert 'Set C, tek okuma + kod kontrolleri' in extraction['evidence']
+    # Codex A2.1 finding: Set D per-reading rates were presented as the combined decision. The /sistem text
+    # must name both views, with the numbers of `python main.py layer-attribution`.
+    d = attribution_report()['set_d']['all']
+    n = d['a']['baseline']['n']
+    per_reading = f'her okuma ayrı: A {d["a"]["baseline"]["reviewed"]}/{n}, B {d["b"]["baseline"]["reviewed"]}/{n}'
+    two_read = (
+        f'A tabanı {d["two_read_a"]["baseline"]["reviewed"]}/{n}, '
+        f'B tabanı {d["two_read_b"]["baseline"]["reviewed"]}/{n}'
+    )
+    assert per_reading == 'her okuma ayrı: A 11/50, B 10/50' and two_read == 'A tabanı 11/50, B tabanı 13/50'
+    assert per_reading in extraction['evidence'] and two_read in extraction['evidence']
+    assert 'uyuşmazlık bayrağıyla' in extraction['evidence'] and 'iki okuma ve tüm katmanlar' not in extraction['evidence']
+
+
+def test_set_a_development_point_has_no_confidence_bound():
+    # Codex A2.1 finding: Set A was used for tuning, so it supports no sampling inference; only the held-out
+    # sets B and C get a one-sided 95% Clopper-Pearson bound.
+    from bs4 import BeautifulSoup
+
+    series = {s['label'].split(' ·')[0]: s for s in RD.SILENT_ERROR_SETS['series']}
+    assert series['Set A']['bound'] is False and 'bound' not in series['Set B'] and 'bound' not in series['Set C']
+    assert 'yalnız held-out setler' in RD.SILENT_ERROR_SETS['policy']
+    for html_out in (rel.render_silent_error_sets(), rel.render_demo_report(), rel.render_body('')):
+        title = BeautifulSoup(html_out, 'html.parser').find(string=re.compile('Set A, B ve C sessiz hata'))
+        card = title.find_parent('article')
+        text = card.decode()
+        assert rel.pct(rel.upper95(0, 100)) not in text  # 0/100 would give about 3.0 %
+        assert '0/100 · güven sınırı yok (geliştirme seti)' in text
+        rows = {
+            tr.select('td')[0].get_text(): [td.get_text() for td in tr.select('td')]
+            for tr in card.select('tr')
+            if tr.select('td')
+        }
+        set_a = next(v for k, v in rows.items() if k.startswith('Set A'))
+        set_b = next(v for k, v in rows.items() if k.startswith('Set B'))
+        set_c = next(v for k, v in rows.items() if k.startswith('Set C'))
+        assert set_a[3] == 'Uygulanmaz'
+        assert set_b[3] == rel.pct(rel.upper95(4, 100)) and set_c[3] == rel.pct(rel.upper95(1, 100))
+        assert f'4/100 · üst {rel.pct(rel.upper95(4, 100))}' in text and f'1/100 · üst {rel.pct(rel.upper95(1, 100))}' in text

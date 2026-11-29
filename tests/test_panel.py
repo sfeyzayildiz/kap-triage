@@ -2,6 +2,7 @@
 watchlist forms and request helpers. The HTTP routes are tested in test_app.py."""
 
 import os
+import re
 from datetime import datetime
 import kap_triage.web.chat as chat
 import kap_triage.web.form as form
@@ -17,6 +18,7 @@ from kap_triage.web.panel import (
     column_chart,
     day_counts,
     desk_of,
+    extraction_id,
     flag_chart,
     host_ok,
     load_reviews,
@@ -113,16 +115,18 @@ def test_panel():
     with tempfile.TemporaryDirectory() as d:
         log = os.path.join(d, 'r.jsonl')
         record_review('2', '2026-11-09', 'reject', 'x', path=log, now=datetime(2026, 11, 10, 9))
-        record_review('2', '2026-11-09', 'confirm', '', path=log, now=datetime(2026, 11, 10, 10))
-        rv = load_reviews(log)
-        assert rv['2']['decision'] == 'confirm' and stats(log) == {'reviewed': 1, 'confirm': 1, 'reject': 0}
-        rs = reason_stats(
-            {**rv, '9': {'news_id': '9', 'day': '2026-11-09', 'decision': 'reject'}}, load=lambda d: items
+        record_review(
+            '2', '2026-11-09', 'confirm', '', path=log, now=datetime(2026, 11, 10, 10), extraction=items[1]
         )
-        assert rs == {'amount_not_in_text': {'confirm': 1, 'reject': 0}, 'unknown_item': {'confirm': 0, 'reject': 1}}
+        rv = load_reviews(log)
+        assert rv['2'][-1]['decision'] == 'confirm' and stats(log) == {'reviewed': 2, 'confirm': 1, 'reject': 1}
+        rs = reason_stats(
+            {**rv, '9': [{'news_id': '9', 'day': '2026-11-09', 'decision': 'reject'}]}, load=lambda d: items
+        )
+        assert rs == {'amount_not_in_text': {'confirm': 1, 'reject': 1}, 'unknown_item': {'confirm': 0, 'reject': 1}}
         stored = record_review('4', '2026-11-09', 'reject', '', path=log, reasons=['currency_unclear'])
         rs2 = reason_stats(
-            {'4': stored, '1': {'news_id': '1', 'day': '2026-11-09', 'decision': 'confirm'}}, load=lambda d: items
+            {'4': [stored], '1': [{'news_id': '1', 'day': '2026-11-09', 'decision': 'confirm'}]}, load=lambda d: items
         )
         assert rs2 == {
             'currency_unclear': {'confirm': 0, 'reject': 1},
@@ -135,6 +139,10 @@ def test_panel():
             pass
         out = render_day('2026-11-09', items, sectors, {}, rv)
         assert 'kontrol edilen 1' in out and 'Kontrol edildi: Doğru' in out and 'name="decision"' not in out
+        legacy = {'2': [{key: value for key, value in rv['2'][-1].items() if key != 'extraction_id'}]}
+        out = render_day('2026-11-09', items, sectors, {}, legacy)  # a record without its extraction decides nothing
+        assert 'kontrol edilen 0' in out and 'Kontrol edildi' not in out and 'name="decision"' in out
+        assert 'karar eski çıkarıma ait' in out and 'başka çıkarılan değerlere ait' in out
     assert 'Kayıtlı sabah listesi yok.' in render_index([]) and 'href="/days"' in render_index([])
     assert 'Bu gün yeni iş ilişkisi bildirimi yok.' in render_day('2026-11-01', [], {}, {}, {})
     assert 'href="/themes"' in render_index([]) and 'href="/themes"' in render_day('2026-11-01', [], {}, {}, {})
@@ -238,8 +246,9 @@ def test_panel():
         and 'id="c1"' in render_day('2026-11-09', items, sectors, {}, {})
     )
     # overview and review history (22 Nov): counts, column chart, flag chart, decisions table
-    c = day_counts(items, {'2': {}})
+    c = day_counts(items, {'2': [{'decision': 'reject', 'extraction_id': extraction_id(items[1])}]})
     assert c == {'n': 4, 'look': 2, 'flagged': 1, 'done': 1}
+    assert day_counts(items, {'2': [{'decision': 'reject'}]})['done'] == 0  # no extraction recorded: not done
     dstats = all_day_stats(['2026-11-09', '2026-11-10'], {}, load=lambda d: items if d == '2026-11-09' else [])
     ch = column_chart(dstats)
     assert (
@@ -254,22 +263,22 @@ def test_panel():
     many = column_chart({f'2026-10-{d:02d}': {'n': 1, 'look': 0, 'flagged': 0, 'done': 0} for d in range(1, 32)})
     assert many.count('<a class="col"') == CHART_DAYS and 'href="/day/2026-10-01"' not in many  # last 30 only
     rlog = {
-        '2': {
+        '2': [{
             'news_id': '2',
             'day': '2026-11-09',
             'decision': 'reject',
             'note': '<b>not</b>',
             'at': '2026-11-10T09:00:00',
             'reasons': ['amount_not_in_text'],
-        },
-        '9': {
+        }],
+        '9': [{
             'news_id': '9',
             'day': '2026-11-09',
             'decision': 'confirm',
             'note': '',
             'at': '2026-11-10T10:00:00',
             'reasons': [],
-        },
+        }],
     }
     rows = review_rows(rlog, load=lambda d: items)
     assert [r['news_id'] for r, _ in rows] == ['9', '2'] and rows[0][1] is None and rows[1][1]['symbol'] == 'BBB'
@@ -282,7 +291,7 @@ def test_panel():
         and flag_chart({}) == ''
     )
     rv = render_reviews(rows, rs)
-    assert '2 karar: 1 bildirimde çıkarım hatalıydı' in rv and 'href="/day/2026-11-09#c2"' in rv and 'listede yok' in rv
+    assert '2 karar: 1 kararda çıkarım hatalıydı' in rv and 'href="/day/2026-11-09#c2"' in rv and 'listede yok' in rv
     assert (
         '&lt;b&gt;not&lt;/b&gt;' in rv and '<b>not</b>' not in rv and 'Yanlış (çıkarım hatalı)' in rv and '.hbar{' in rv
     )
@@ -504,13 +513,14 @@ def test_phase1b_overview_financial_and_sources():
     }
     items = [svn1, enr2, sgl1_pending, no_amt]
     reviews = {
-        '104': {
+        '104': [{
             'news_id': '104',
             'day': '2026-11-02',
             'decision': 'reject',
             'note': 'hatalı',
             'at': '2026-11-03T09:00:00',
-        }
+            'extraction_id': extraction_id(no_amt),
+        }]
     }
     stats_map = {'2026-11-02': day_counts(items, reviews)}
     ov = render_overview(stats_map, items, reviews, [], {}, selected_day='2026-11-02')
@@ -525,7 +535,8 @@ def test_phase1b_overview_financial_and_sources():
     assert '<b>1</b><span>Analist kontrolü bekleyen</span>' in ov
     # Verification states + reaction formatting + missing amount states
     assert 'Uyarı yok' in ov and 'Kontrol bekliyor' in ov and 'Çıkarım hatalı' in ov
-    assert 'Kontrol bekleyen çıkarım' in ov and 'Tutar çıkarılamadı' in ov and 'Ciro oranı hesaplanamadı' in ov
+    assert 'Kontrol bekleyen çıkarım' in ov and 'Tutar çıkarılamadı' in ov
+    assert 'hesaplanmadı · çıkarım onaylanmadı' in ov  # pending SGL1 and rejected BLS2: no turnover ratio
     import html as _html
 
     assert _html.escape("Tepki günü XU100'e göre fark: +8,5 yüzde puan") in ov
@@ -534,7 +545,7 @@ def test_phase1b_overview_financial_and_sources():
     # Revenue comparison bars: only SVN1 eligible (ENR2 is revision, SGL1 pending, BLS2 rejected/no ratio)
     assert 'Dahil edilen: 1 / 1 uygun yeni işlem' in ov
     # Donut total equals filtered item count (4)
-    assert 'Filtrelenmiş 4 bildirimin doğrulama dağılımı' in ov
+    assert 'Filtrelenmiş 4 bildirimin kontrol durumu dağılımı' in ov
     # Direct source links to /day/2026-11-02#s{news_id}
     assert 'href="/day/2026-11-02#s101"' in ov and 'href="/day/2026-11-02#s102"' in ov
 
@@ -551,7 +562,7 @@ def test_phase1b_overview_financial_and_sources():
     assert 'Örnek kaynak' in day_html and 'href="#s101"' in day_html
     assert 'href="https://www.kap.org.tr/tr/Bildirim/ornek-101"' not in day_html
     assert 'tutar metinde aynen geçmiyor' in day_html
-    assert 'analist doğrulamasından ayrıdır' in day_html
+    assert 'analist onayından ayrıdır' in day_html
     assert 'href="javascript' not in day_html
     from bs4 import BeautifulSoup
 
@@ -560,7 +571,12 @@ def test_phase1b_overview_financial_and_sources():
     assert 'status-rejected' in rejected['class'] and not rejected.select('.ev-src')
     assert rejected.select_one('.badge.flag') and rejected.select_one('.review-callout')
     confirmed = BeautifulSoup(
-        render_item(sgl1_pending, '2026-11-02', dict(reviews['104'], decision='confirm')), 'html.parser'
+        render_item(
+            sgl1_pending,
+            '2026-11-02',
+            {'103': [dict(reviews['104'][0], news_id='103', decision='confirm', extraction_id=extraction_id(sgl1_pending))]},
+        ),
+        'html.parser',
     )
     assert confirmed.select_one('.status-confirmed .badge.done')
     missing = {**no_amt, 'importance': {**no_amt['importance'], 'needs_review_reasons': []}}
@@ -709,3 +725,57 @@ def test_local_workflows_use_mock_records_and_keep_night_window(monkeypatch):
         assert (
             sample_overview.select_one('.overview-disclaimer').text == 'Sentetik bildirimler ve örnek kapanış verileri'
         )
+
+
+def test_panel_ui_uses_review_status_and_keeps_the_measured_night_order(monkeypatch):
+    # Codex A2 finding: a rejected extraction kept its financial importance in the panel UI.
+    # UI rule: level and score only for an unflagged amount or one an analyst confirmed.
+    # The saved morning list keeps its measured order (ADOPT_V2, before review): look_first_box is unchanged.
+    import kap_triage.web.panel as panel
+    from kap_triage.analysis.morning import priority
+
+    def item(nid, published, level, score, amount_try, needs_review):
+        return {
+            'news_id': nid, 'symbol': 'SYN' + nid[-1], 'published_at': published, 'amount': amount_try,
+            'currency': 'TRY', 'event_type': 'contract', 'is_revision': False,
+            'importance': {
+                'score': score, 'level': level, 'kind': 'new', 'amount_try': amount_try,
+                'needs_review': needs_review, 'needs_review_reasons': ['amount_vs_matriks'] if needs_review else [],
+                'reasons': [],
+            },
+        }
+
+    clean = item('9001', '2026-11-02 09:00:00', 'high', 5, 50_000_000.0, False)
+    rejected = item('9002', '2026-11-02 11:00:00', 'high', 6, 9_000_000_000.0, True)
+    pending = item('9003', '2026-11-02 10:00:00', 'high', 6, 1_000.0, True)
+    items = [clean, rejected, pending]
+    reviews = {
+        '9002': [{'decision': 'reject', 'at': '2026-11-02T12:00:00', 'note': '', 'extraction_id': extraction_id(rejected)}]
+    }
+
+    assert [panel.financial_level(i, reviews) for i in items] == ['high', None, None]
+    assert panel.KONTROL_LABELS['clean'][0] == 'Uyarı yok'  # unflagged: automatic checks only
+    assert panel.KONTROL_LABELS['confirmed'][0] == 'Analist onayladı'  # a person checked it
+    order = [i['news_id'] for i in panel.filter_overview_items(items, reviews, {})]
+    assert order == ['9002', '9003', '9001']  # pending and rejected first, newest first; then those with a level
+    rejected['importance']['amount_try'] = pending['importance']['amount_try'] = 1.0  # unverified amounts change
+    assert [i['news_id'] for i in panel.filter_overview_items(items, reviews, {})] == order  # ... the order does not
+    assert panel.filter_overview_items(items, reviews, {'onem': 'high', 'kontrol': 'rejected'}) == []
+    assert [i['news_id'] for i in panel.filter_overview_items(items, reviews, {'onem': 'high'})] == ['9001']
+    assert panel.overview_priority(items, reviews)['news_id'] == '9003'  # the open review, not by its amount
+
+    card = render_item(rejected, '2026-11-02', reviews)
+    assert 'skor' not in card and 'Önem: çıkarım reddedildi' in card
+    assert 'skor' not in render_item(pending, '2026-11-02', None) and '(skor 5)' in render_item(clean, '2026-11-02', None)
+
+    ov = render_overview({'2026-11-02': {'n': 3, 'look': 3, 'flagged': 2, 'done': 1}}, items, reviews, [], {})
+    assert '<div class="kpi"><b>1</b><span>Yüksek önem</span></div>' in ov  # unflagged or analyst-confirmed high only
+    monkeypatch.setattr(panel, 'load_day', lambda day: items)
+    monkeypatch.setattr(panel, 'load_reviews', lambda path=None: reviews)
+    assert '<td class="n">3</td><td class="n">1</td><td class="n">2</td>' in render_index(['2026-11-02'])
+
+    # The night order is the measured one, untouched by reviews.
+    measured = [i['news_id'] for i in sorted(items, key=priority)]
+    box = look_first_box(items, reviews)
+    assert [n for n in re.findall(r'href="#c(\d+)"', box)] == measured
+    assert 'ölçülmüş gece sırası' in render_day('2026-11-02', items, reviews, {}, {})

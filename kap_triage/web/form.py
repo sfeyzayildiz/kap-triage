@@ -15,7 +15,13 @@ import threading
 import time
 from datetime import date, datetime
 from kap_triage.settings import settings
-from kap_triage.web.chat import answer_explanations, in_collection_window, render_explanations
+from kap_triage.web.chat import (
+    answer_context,
+    answer_is_current,
+    in_collection_window,
+    render_explanations,
+    stale_answer_html,
+)
 
 NAMES_PATH = settings.path('company_names.txt')
 MAX_TEXT = 300
@@ -122,8 +128,10 @@ def build_request(form, ctx):
 def default_runner(state):
     from kap_triage.assistant.agent import TOOLS, build_graph, llm_route, load_context
 
+    from kap_triage.web.panel import LOG_PATH
+
     ctx = load_context()
-    return build_graph(llm_route, TOOLS, ctx).invoke({**state, 'explain': True})
+    return build_graph(llm_route, TOOLS, ctx).invoke({**state, 'explain': True, 'review_log': LOG_PATH})
 
 
 def run(form, ctx, runner=None, now=None, chart=None):
@@ -151,7 +159,7 @@ def run(form, ctx, runner=None, now=None, chart=None):
                 with LOCK:
                     out = (runner or default_runner)(state)
                 rec['answer'] = out.get('answer') or ''
-                rec['explanations'] = answer_explanations(out)
+                rec.update(answer_context(out))
                 try:  # price chart for why_moved / brief (display only; a failure shows no chart)
                     if chart is None:
                         from kap_triage.web.charts import chart_for_state as chart
@@ -204,6 +212,7 @@ def render_body(symbols, names, last, nav, render_answer, kind=None):
     """Step 2 for kind (step 1 if kind is missing or unknown); the latest answer of that kind below."""
     if kind not in TYPES:
         return render_choices(nav)
+    last = dict(last or {})  # a request can replace the latest answer while this page is rendering
     lbl, need_company, need_text = TYPES[kind]
     v = last.get('form', {}) if last and last.get('form', {}).get('type') == kind else {}
     fields = []
@@ -239,12 +248,17 @@ def render_body(symbols, names, last, nav, render_answer, kind=None):
     ]
     if v:
         meta = f'{e(last["at"])} · {last["seconds"]:.1f} sn'.replace('.', ',')
+        if answer_is_current(last):
+            body = render_answer(last['answer']) + render_explanations(last.get('explanations') or [])
+            chart = last.get('chart') or ''
+        else:
+            body = stale_answer_html(last, '/form', v)
+            chart = ''
         out.append(
-            f'<div class="msg a{" err" if last["error"] else ""}" id="son">{render_answer(last["answer"])}'
-            f'{render_explanations(last.get("explanations") or [])}'
+            f'<div class="msg a{" err" if last["error"] else ""}" id="son">{body}'
             f'<div class="muted">{meta}</div></div>'
         )
-        out.append(last.get('chart') or '')
+        out.append(chart)
         out.append('<p><a href="/form">Yeni soru</a></p>')
     out.append('<p class="muted">Kaynak: KAP bildirimleri ve Matriks verisi. Karar öncesi KAP metnini okuyun.</p>')
     return ''.join(out)

@@ -28,6 +28,7 @@ import kap_triage.web.panel as panel
 import kap_triage.web.reliability as reliability
 import kap_triage.web.system as system
 import kap_triage.web.watchlist as watchlist
+from kap_triage.review_state import needs_review, review_lock, review_reasons
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"  # no scripts, no outside resources
 HTML = 'text/html; charset=utf-8'
@@ -376,19 +377,53 @@ async def mail_decision(request: Request):
 async def review(request: Request):
     data = await read_form(request, MAX_FORM)
     day = data.get('day', '')
-    if not panel.valid_day(day) or data.get('decision') not in panel.DECISIONS or not data.get('news_id'):
+    if (
+        not panel.valid_day(day)
+        or data.get('decision') not in panel.DECISIONS
+        or not data.get('news_id')
+        or not data.get('token')
+    ):
         return page(request, 400, 'Hata', '<p>Geçersiz istek.</p>')
-    flagged = {i['news_id']: i for i in (panel.load_day(day) or []) if i['importance']['needs_review']}
-    if data['news_id'] not in flagged:
-        return page(request, 400, 'Hata', '<p>Bu bildirim o günün kontrol listesinde yok.</p>')
-    panel.record_review(
-        data['news_id'],
-        day,
-        data['decision'],
-        data.get('note'),
-        reasons=flagged[data['news_id']]['importance']['needs_review_reasons'],
-    )
+    code = await run_in_threadpool(save_review, day, data)
+    if code == 503:
+        return page(
+            request, code, 'Kontrol kaydedilemedi',
+            '<p>Kaynağa veya karar günlüğüne erişilemedi. Daha sonra tekrar deneyin.</p>',
+        )
+    if code == 409:
+        return page(
+            request,
+            code,
+            'Bildirim değişti',
+            '<p>Bildirim veya inceleme kanıtı sayfa açıldıktan sonra değişti; karar kaydedilmedi. '
+            f'<a href="/day/{panel.e(day)}#r{panel.e(data["news_id"])}">Sayfayı yenileyip yeniden kontrol edin.</a></p>',
+        )
     return send(request, 303, '', location=f'/day/{day}')
+
+
+def save_review(day, data):
+    nid = data['news_id']
+    try:
+        with review_lock(panel.LOG_PATH):
+            if chat.in_collection_window(datetime.now()):
+                return 503
+            item = next((i for i in panel.load_day(day) or () if str(i['news_id']) == nid), None)
+            if item is None or not needs_review(item):
+                return 409
+            documents = panel.disclosure_texts([nid])
+            document = documents.get(nid)
+            if not isinstance(document, str) or not document.strip():
+                return 503
+            source = panel.sources_for_items([item], documents=documents).get(nid)
+            _, token = panel.review_context(item, day, document=document, source=source)
+            if token != data['token']:
+                return 409
+            panel.record_review(
+                nid, day, data['decision'], data.get('note'), reasons=review_reasons(item), extraction=item, token=token,
+            )
+    except (OSError, ValueError):
+        return 503
+    return 303
 
 
 @app.post('/takip')
