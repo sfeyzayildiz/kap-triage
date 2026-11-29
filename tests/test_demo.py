@@ -1286,7 +1286,7 @@ def test_archive_day_summary_counts_what_the_filters_return(client):
         assert len(_archive_ids(client.get(f'/days?gun={day}').text)) == int(total), day
         assert len(_archive_ids(client.get(f'/days?gun={day}&gorunum=yuksek').text)) == int(high), day
         assert len(_archive_ids(client.get(f'/days?gun={day}&gorunum=kontrol').text)) == int(flagged), day
-    assert ('2026-11-09', '2', '0', '1') in rows  # BLS3 is flagged: not an unflagged high item (Codex A2 finding)
+    assert ('2026-11-09', '2', '0', '1') in rows  # BLS3 is flagged: not an unflagged high item (regression)
 
 
 def test_archive_amount_sort_never_ranks_unverified_amounts(client):

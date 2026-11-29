@@ -368,7 +368,7 @@ def test_research_profiles_reach_chat_and_guided_form(monkeypatch):
     assert body.count('Bu sonuca nasıl ulaştık?') == 3
     assert 'Kosinüs benzerliği: 0,7' in body and 'Yeniden sıralama puanı: -0,25' in body
     assert 'Analist çıkarımı hatalı buldu' in body and 'para birimi belirsiz' in body
-    # Codex A2.1 finding: a rejected extraction kept its points; no level without an unflagged or confirmed amount
+    # Regression: a rejected extraction kept its points; no level without an unflagged or confirmed amount
     assert 'Finansal önem puanı</dt><dd>hesaplanmadı · çıkarım hatalı bulundu' in body
     assert '4 · yüksek' not in body and 'Finansal önem gerekçeleri' not in body
     assert 'Tutarla eşleşen kaynak cümlesi' in body and '&lt;script&gt;' in body and '<script>' not in body

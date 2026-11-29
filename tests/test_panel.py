@@ -731,7 +731,7 @@ def test_local_workflows_use_mock_records_and_keep_night_window(monkeypatch):
 
 
 def test_panel_ui_uses_review_status_and_keeps_the_measured_night_order(monkeypatch):
-    # Codex A2 finding: a rejected extraction kept its financial importance in the panel UI.
+    # Regression: a rejected extraction kept its financial importance in the panel UI.
     # UI rule: level and score only for an unflagged amount or one an analyst confirmed.
     # The saved morning list keeps its measured order (ADOPT_V2, before review): look_first_box is unchanged.
     import kap_triage.web.panel as panel

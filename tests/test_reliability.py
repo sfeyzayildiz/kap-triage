@@ -326,7 +326,7 @@ def test_set_d_decision_separates_cost_rule_from_observed_benefit():
 
 
 def test_each_number_names_what_it_measures():
-    # Codex A2 findings: two Set A measures on one page, the full ordering rule, and Set C's setup on /sistem.
+    # Regressions: two Set A measures on one page, the full ordering rule, and Set C's setup on /sistem.
     from kap_triage.web.system_data import AUTOMATION_BOUNDARY
 
     limitation = RD.SILENT_ERROR_SETS['limitation']
@@ -337,7 +337,7 @@ def test_each_number_names_what_it_measures():
     assert '0,877 ≥ 0,772' in ordering['result']  # 0,792 − 0,02 = 0,772: the condition held
     extraction = next(step for step in AUTOMATION_BOUNDARY if step['step'] == 'Çıkarım ve doğrulama')
     assert 'Set C, tek okuma + kod kontrolleri' in extraction['evidence']
-    # Codex A2.1 finding: Set D per-reading rates were presented as the combined decision. The /sistem text
+    # Regression: Set D per-reading rates were presented as the combined decision. The /sistem text
     # must name both views, with the numbers of `python main.py layer-attribution`.
     d = attribution_report()['set_d']['all']
     n = d['a']['baseline']['n']
@@ -352,7 +352,7 @@ def test_each_number_names_what_it_measures():
 
 
 def test_set_a_development_point_has_no_confidence_bound():
-    # Codex A2.1 finding: Set A was used for tuning, so it supports no sampling inference; only the held-out
+    # Regression: Set A was used for tuning, so it supports no sampling inference; only the held-out
     # sets B and C get a one-sided 95% Clopper-Pearson bound.
     from bs4 import BeautifulSoup
 
