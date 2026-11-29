@@ -121,17 +121,14 @@ def test_panel():
         )
         rv = load_reviews(log)
         assert rv['2'][-1]['decision'] == 'confirm' and stats(log) == {'reviewed': 2, 'confirm': 1, 'reject': 1}
-        rs = reason_stats(
-            {**rv, '9': [{'news_id': '9', 'day': '2026-11-09', 'decision': 'reject'}]}, load=lambda d: items
-        )
-        assert rs == {'amount_not_in_text': {'confirm': 1, 'reject': 1}, 'unknown_item': {'confirm': 0, 'reject': 1}}
+        rs = reason_stats({**rv, '9': [{'news_id': '9', 'day': '2026-11-09', 'decision': 'reject'}]})
+        # '2': a legacy reject, then a bound confirm -> the bound decision counts; reasons only as stored
+        assert rs == {'no_reason_stored': {'confirm': 1, 'reject': 1}}
         stored = record_review('4', '2026-11-09', 'reject', '', path=log, reasons=['currency_unclear'])
-        rs2 = reason_stats(
-            {'4': [stored], '1': [{'news_id': '1', 'day': '2026-11-09', 'decision': 'confirm'}]}, load=lambda d: items
-        )
+        rs2 = reason_stats({'4': [stored], '1': [{'news_id': '1', 'day': '2026-11-09', 'decision': 'confirm'}]})
         assert rs2 == {
             'currency_unclear': {'confirm': 0, 'reject': 1},
-            'not_flagged_after_rebuild': {'confirm': 1, 'reject': 0},
+            'no_reason_stored': {'confirm': 1, 'reject': 0},
         }
         try:
             record_review('2', '2026-11-09', 'maybe', None, path=log)
@@ -283,8 +280,8 @@ def test_panel():
         }],
     }
     rows = review_rows(rlog, load=lambda d: items)
-    assert [r['news_id'] for r, _ in rows] == ['9', '2'] and rows[0][1] is None and rows[1][1]['symbol'] == 'BBB'
-    rs = reason_stats(rlog, load=lambda d: items)
+    assert [r['news_id'] for r, *_ in rows] == ['9', '2'] and rows[0][1] is None and rows[1][1]['symbol'] == 'BBB'
+    rs = reason_stats(rlog)
     fc = flag_chart(rs)
     assert (
         'tutar metinde geçmiyor' in fc
@@ -583,7 +580,9 @@ def test_phase1b_overview_financial_and_sources():
     )
     assert confirmed.select_one('.status-confirmed .badge.done')
     missing = {**no_amt, 'importance': {**no_amt['importance'], 'needs_review_reasons': []}}
-    assert 'Tutar açıklanmadı' in render_item(missing, '2026-11-02', None)
+    # still flagged (needs_review) with no stored reason: the system could not read an amount; it is not a source fact
+    missing_html = render_item(missing, '2026-11-02', None)
+    assert 'Tutar çıkarılamadı' in missing_html and 'Tutar açıklanmadı' not in missing_html
 
     overview = BeautifulSoup(ov, 'html.parser')
     focused = overview.select_one('article[aria-labelledby="overview-priority-title"] .note-line')

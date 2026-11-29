@@ -67,6 +67,38 @@ def history(reviews):
     return (record for records in reviews.values() for record in records)
 
 
+COUNTED_STATES = frozenset({'latest', 'legacy'})
+
+
+def decision_states(reviews):
+    """[(record, state)] for every stored record in log order; no record is dropped (audit trail).
+
+    latest: the newest record for its disclosure and extraction identity.
+    superseded: a newer record exists for the same disclosure and identity.
+    legacy: no extraction identity (recorded before decisions were bound to extractions); the newest such record
+        of a disclosure that has no record with an identity.
+    legacy_uncounted: any other record without identity. Its extraction is unknown, so it could repeat a judgment
+        that is already counted.
+    Statistics count COUNTED_STATES only: each known extraction once, and a disclosure without any identified
+    record once. A record's reasons come from the record itself, never from today's list.
+    """
+    out = []
+    for records in reviews.values():
+        identified = any(record.get('extraction_id') is not None for record in records)
+        seen, newer_legacy, states = set(), False, []
+        for record in reversed(records):
+            identity = record.get('extraction_id')
+            if identity is None:
+                state = 'legacy_uncounted' if identified or newer_legacy else 'legacy'
+                newer_legacy = True
+            else:
+                state = 'superseded' if identity in seen else 'latest'
+                seen.add(identity)
+            states.append((record, state))
+        out.extend(reversed(states))
+    return out
+
+
 def latest_decision(news_id, identity, reviews):
     records = reviews.get(str(news_id), ())
     return next((r for r in reversed(records) if r.get('extraction_id') == identity), None)

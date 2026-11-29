@@ -38,8 +38,10 @@ import kap_triage.web.reliability as reliability
 import kap_triage.web.watchlist as watchlist
 from kap_triage.demo.render import DARK_TOKENS, DEMO_CSS
 from kap_triage.review_state import (
+    COUNTED_STATES,
     append_review,
     decision_for,
+    decision_states,
     extraction_id,
     extraction_key,
     financial_view,
@@ -929,15 +931,44 @@ def flag_chart(rstats):
 
 
 def review_rows(reviews, load=None):
-    """[(decision record, its item from the saved list or None)], newest decision first."""
+    """[(decision record, its item from the saved list or None, record state)], newest decision first.
+
+    Every stored record is kept (audit trail); the state comes from review_state.decision_states."""
     load = load or load_day
     lists = {}
     rows = []
-    for r in history(reviews):
+    for position, (r, state) in enumerate(decision_states(reviews)):
         if r['day'] not in lists:
             lists[r['day']] = {i['news_id']: i for i in (load(r['day']) or [])}
-        rows.append((r, lists[r['day']].get(r['news_id'])))
-    return sorted(rows, key=lambda ri: ri[0]['at'], reverse=True)
+        rows.append((position, r, lists[r['day']].get(r['news_id']), state))
+    # equal timestamps keep log order, so the newest record of an extraction stays on top
+    rows.sort(key=lambda row: (row[1]['at'], row[0]), reverse=True)
+    return [row[1:] for row in rows]
+
+
+DECISION_STATE_TR = {
+    'current': 'geçerli',
+    'stale': 'eski çıkarıma ait',
+    'unmatched': 'son karar · güncel çıkarım bulunamadı',
+    'superseded': 'sonraki kararla değişti',
+    'legacy': 'eski biçim (çıkarıma bağlı değil)',
+    'legacy_uncounted': 'eski biçim · sayılmaz',
+}
+
+
+def decision_state_label(record, item, state):
+    """The record's state for the history table. 'geçerli' only when the saved list's extraction matches it."""
+    if state == 'latest':
+        if item is None:
+            state = 'unmatched'
+        else:
+            state = 'current' if record.get('extraction_id') == extraction_id(item) else 'stale'
+    return DECISION_STATE_TR[state]
+
+
+def stored_reasons(record):
+    """The reasons stored with a decision; without them the reason is unknown (today's list may differ)."""
+    return record.get('reasons') or ['no_reason_stored']
 
 
 def review_summary(rows):
@@ -946,10 +977,16 @@ def review_summary(rows):
             '<p>Henüz kontrol kararı yok. Sabah listesinde "kontrol et" işaretli bir bildirimde Doğru veya Yanlış seçin; '
             'karar burada görünür.</p>'
         )
-    wrong = sum(r['decision'] == 'reject' for r, _ in rows)
+    counted = [r for r, _, state in rows if state in COUNTED_STATES]
+    wrong = sum(r['decision'] == 'reject' for r in counted)
+    total = (
+        f' Sayım her bildirim ve çıkarım için son kararı kullanır; günlükte {len(rows)} kayıt var, hiçbiri silinmez.'
+        if len(counted) != len(rows)
+        else ''
+    )
     return (
-        f'<p>{len(rows)} karar: {wrong} kararda çıkarım hatalıydı (işaret gerçek bir hatayı yakaladı), '
-        f'{len(rows) - wrong} kararda çıkarım doğruydu (gereksiz alarm).</p>'
+        f'<p>{len(counted)} karar: {wrong} kararda çıkarım hatalıydı (işaret gerçek bir hatayı yakaladı), '
+        f'{len(counted) - wrong} kararda çıkarım doğruydu (gereksiz alarm).{total}</p>'
     )
 
 
@@ -960,8 +997,8 @@ def render_reviews(rows, rstats):
     if rows:
         body.append('<h2>İşaret türüne göre</h2>' + flag_chart(rstats))
         trs = []
-        for r, item in rows:
-            codes = r['reasons'] if 'reasons' in r else (review_reasons(item) if item else [])
+        for r, item, state in rows:
+            codes = stored_reasons(r)
             who = (
                 f'{e(company_label(item["symbol"], short=True))} <span class="muted">{e(item["symbol"])}</span>'
                 if item
@@ -971,11 +1008,12 @@ def render_reviews(rows, rstats):
             trs.append(
                 f'<tr><td>{e(tr_time(r["at"]))}</td><td><a href="/day/{e(r["day"])}#c{e(r["news_id"])}">{e(tr_day(r["day"]))}</a></td>'
                 f'<td>{who}</td><td>{e("; ".join(code_text(c) for c in codes))}</td>'
-                f'<td>{e(DECISION_SHORT.get(r["decision"], r["decision"]))}</td><td>{e(note)}</td></tr>'
+                f'<td>{e(DECISION_SHORT.get(r["decision"], r["decision"]))}</td>'
+                f'<td>{e(decision_state_label(r, item, state))}</td><td>{e(note)}</td></tr>'
             )
         body.append(
             '<h2>Kararlar</h2><div class="scroll"><table class="t"><tr><th>Karar zamanı</th><th>Gün</th><th>Şirket</th>'
-            f'<th>İşaret</th><th>Karar</th><th>Not</th></tr>{"".join(trs)}</table></div>'
+            f'<th>İşaret</th><th>Karar</th><th>Durum</th><th>Not</th></tr>{"".join(trs)}</table></div>'
         )
     body.append(f'<p class="muted">{e(REVIEW_NOTE)}</p>')
     return page('Kontrol geçmişi', ''.join(body), OVERVIEW_CSS, current_path='/kontroller')
@@ -1190,17 +1228,22 @@ def _amount_display(item, status_code):
     """(headline_text, full_text, warning_note) for an item's extracted amount."""
     amt = item.get('amount')
     cur = item.get('currency')
-    if amt is None:
-        if 'run_error' in review_reasons(item):
-            return 'Tutar çıkarılamadı', 'Çıkarım başarısız oldu', 'Çıkarım hatası'
-        return 'Tutar açıklanmadı', 'Bildirimde tutar belirtilmedi', ''
-    short_s = fmt_short_amount(amt, cur)
-    full_s = fmt_full_amount(amt, cur)
     note = ''
     if status_code == 'pending':
         note = 'Kontrol bekleyen çıkarım'
     elif status_code == 'rejected':
         note = 'Çıkarım hatalı olarak işaretlendi'
+    if amt is None:
+        # An empty amount is what the system read, not a fact about the source text.
+        if 'run_error' in review_reasons(item):
+            return 'Tutar çıkarılamadı', 'Çıkarım başarısız oldu', 'Çıkarım hatası'
+        if needs_review(item):
+            check = ' KAP metnini kontrol edin.' if status_code == 'pending' else ''
+            full = 'Sistem tek bir tutar çıkaramadı; metinde birden çok ya da belirsiz tutar olabilir.' + check
+            return 'Tutar çıkarılamadı', full, note
+        return 'Tutar bulunamadı', 'Otomatik okumada metinde tutar bulunmadı', note
+    short_s = fmt_short_amount(amt, cur)
+    full_s = fmt_full_amount(amt, cur)
     if is_revision_item(item) and item.get('previous_amount') is not None:
         delta = amt - item['previous_amount']
         delta_s = fmt_short_amount(delta, cur)
@@ -1839,6 +1882,7 @@ def takip_message(query):
 
 
 def stats(path=None):
+    """Raw record counts of the decision log (every record, including superseded ones)."""
     c = {'reviewed': 0, 'confirm': 0, 'reject': 0}
     for r in history(load_reviews(path)):
         c['reviewed'] += 1
@@ -1846,25 +1890,15 @@ def stats(path=None):
     return c
 
 
-def reason_stats(reviews, load=None):
-    """reason code -> {'confirm': n, 'reject': n}: which checks flag real errors (codes and counts only)."""
-    load = load or load_day
-    days = {}
+def reason_stats(reviews):
+    """reason code -> {'confirm': n, 'reject': n}: which checks flag real errors (codes and counts only).
+
+    Counted decisions only (review_state.decision_states); reasons as stored with each decision."""
     out = {}
-    for r in history(reviews):
-        nid = r['news_id']
-        if 'reasons' in r:  # stored at review time (since 12 Nov)
-            codes = r['reasons'] or ['no_reason_stored']
-        else:  # older records: the day's current list, which a rebuild may have changed
-            if r['day'] not in days:
-                days[r['day']] = {i['news_id']: i for i in (load(r['day']) or [])}
-            item = days[r['day']].get(nid)
-            codes = (
-                (review_reasons(item) or ['not_flagged_after_rebuild'])
-                if item
-                else ['unknown_item']
-            )
-        for code in codes:
+    for r, state in decision_states(reviews):
+        if state not in COUNTED_STATES:  # one judgment per extraction; the log keeps the rest
+            continue
+        for code in stored_reasons(r):
             out.setdefault(code, {'confirm': 0, 'reject': 0})[r['decision']] += 1
     return dict(sorted(out.items()))
 
@@ -1903,8 +1937,11 @@ def main():
         global LOG_PATH
         LOG_PATH = args.review_log
     if args.stats:
-        print(' '.join(f'{k}={v}' for k, v in stats().items()))
-        for code, c in reason_stats(load_reviews()).items():
+        reviews = load_reviews()
+        counted = [r for r, state in decision_states(reviews) if state in COUNTED_STATES]
+        rejects = sum(r['decision'] == 'reject' for r in counted)
+        print(f'records={stats()["reviewed"]} counted_decisions={len(counted)} reject={rejects} confirm={len(counted) - rejects}')
+        for code, c in reason_stats(reviews).items():
             print(f'  {code} confirm={c["confirm"]} reject={c["reject"]}')
     elif args.serve:
         print(

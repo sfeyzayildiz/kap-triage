@@ -136,8 +136,9 @@ def test_stale_confirm_counts_as_pending_everywhere_in_the_ui():
 
     # history views keep every record: the old decision is still counted there
     rows = panel.review_rows(reviews, load=lambda d: [rebuilt])
-    assert [r['news_id'] for r, _ in rows] == ['501']
-    assert panel.reason_stats(reviews, load=lambda d: [rebuilt]) != {}
+    assert [r['news_id'] for r, *_ in rows] == ['501']
+    assert panel.decision_state_label(*rows[0]) == 'eski çıkarıma ait'
+    assert panel.reason_stats(reviews) != {}
 
 
 def test_matching_confirm_and_legacy_records():
@@ -312,7 +313,9 @@ def test_distinct_extractions_keep_their_own_latest_decisions(tmp_path):
     assert [review_state.status(i, reviews) for i in (x, y, z)] == ['confirmed', 'rejected', 'pending']
     assert panel.verification_status(z, reviews)[1] == panel.STALE_PENDING_LABEL
     assert panel.stats(log) == {'reviewed': 3, 'confirm': 2, 'reject': 1}
-    assert sum(panel.reason_stats(reviews, load=lambda _: [x])['amount_vs_matriks'].values()) == 3
+    # the record without identity may repeat x or y, so it is kept in the history but not counted
+    assert sum(panel.reason_stats(reviews)['no_reason_stored'].values()) == 2
+    assert [state for _, state in review_state.decision_states(reviews)] == ['latest', 'latest', 'legacy_uncounted']
     assert len(panel.review_rows(reviews, load=lambda _: [x])) == 3
 
 
@@ -742,3 +745,76 @@ def test_day_page_without_source_shows_no_form_and_post_stays_closed(review_sess
     page_html = client.get(f'/day/{DAY}').text
     assert 'action="/review"' not in page_html and panel.NO_SOURCE_REVIEW in page_html
     assert submit(client, fields).status_code == 503 and not log.exists()
+
+
+
+def test_history_keeps_every_record_and_counts_each_extraction_once():
+    x, y = flagged(), flagged(amount=1.0)
+    why = {'reasons': ['amount_vs_matriks']}
+    legacy = {'news_id': '501', 'day': DAY, 'decision': 'reject', 'note': '', 'at': '2026-11-01T09:00:00'}
+    first = decision(x, 'reject', at='2026-11-02T09:00:00', **why)
+    again = decision(x, 'confirm', at='2026-11-03T09:00:00', **why)
+    other = decision(y, 'reject', at='2026-11-04T09:00:00', **why)
+    unmatched = decision(flagged(nid='503'), 'reject', at='2026-11-05T09:00:00', **why)
+    reviews = {'501': [legacy, first, again, other], '502': [{**legacy, 'news_id': '502'}], '503': [unmatched]}
+    states = [state for _, state in review_state.decision_states(reviews)]
+    assert states == ['legacy_uncounted', 'superseded', 'latest', 'latest', 'legacy', 'latest']
+    assert review_state.status(x, reviews) == 'confirmed' and review_state.status(y, reviews) == 'rejected'
+
+    rs = panel.reason_stats(reviews)
+    assert rs == {'amount_vs_matriks': {'confirm': 1, 'reject': 2}, 'no_reason_stored': {'confirm': 0, 'reject': 1}}
+
+    rows = panel.review_rows(reviews, load=lambda _: [x])
+    assert len(rows) == 6  # the history keeps every record
+    labels = {(r['news_id'], r['at']): panel.decision_state_label(r, item, state) for r, item, state in rows}
+    assert labels == {
+        ('501', '2026-11-01T09:00:00'): 'eski biçim · sayılmaz',
+        ('501', '2026-11-02T09:00:00'): 'sonraki kararla değişti',
+        ('501', '2026-11-03T09:00:00'): 'geçerli',
+        ('501', '2026-11-04T09:00:00'): 'eski çıkarıma ait',  # y's decision; the saved list now holds x
+        ('502', '2026-11-01T09:00:00'): 'eski biçim (çıkarıma bağlı değil)',
+        ('503', '2026-11-05T09:00:00'): 'son karar · güncel çıkarım bulunamadı',  # never 'geçerli' without a match
+    }
+    html_out = panel.render_reviews(rows, rs)
+    assert '4 karar: 3 kararda çıkarım hatalıydı' in html_out and 'günlükte 6 kayıt var' in html_out
+    assert '<th>Durum</th>' in html_out
+
+
+def test_unidentified_record_after_identified_ones_is_not_counted_again():
+    x, y = flagged(), flagged(amount=1.0)
+    records = [decision(x), decision(y, 'reject'), {**decision(y), 'extraction_id': None, 'extraction': None}]
+    states = [state for _, state in review_state.decision_states({'501': records})]
+    assert states == ['latest', 'latest', 'legacy_uncounted']
+
+
+def test_history_reason_comes_from_the_record_not_todays_list():
+    item = flagged()  # today's list flags amount_vs_matriks
+    legacy = {'news_id': '501', 'day': DAY, 'decision': 'reject', 'note': '', 'at': '2026-11-01T09:00:00'}
+    rows = panel.review_rows({'501': [legacy]}, load=lambda _: [item])
+    assert panel.reason_stats({'501': [legacy]}) == {'no_reason_stored': {'confirm': 0, 'reject': 1}}
+    assert 'gerekçe kaydedilmemiş' in panel.render_reviews(rows, {})
+
+
+def test_equal_timestamps_keep_the_newest_record_on_top():
+    x = flagged()
+    older, newer = decision(x, 'reject'), decision(x, 'confirm')  # same 'at'
+    rows = panel.review_rows({'501': [older, newer]}, load=lambda _: [x])
+    assert [(r['decision'], panel.decision_state_label(r, i, s)) for r, i, s in rows] == [
+        ('confirm', 'geçerli'),
+        ('reject', 'sonraki kararla değişti'),
+    ]
+
+
+def test_empty_amount_is_shown_as_the_systems_reading():
+    pending = {**flagged(), 'amount': None}
+    head, full, note = panel._amount_display(pending, 'pending')
+    assert head == 'Tutar çıkarılamadı' and 'KAP metnini kontrol edin' in full and note == 'Kontrol bekleyen çıkarım'
+    assert panel._amount_display(pending, 'rejected')[2] == 'Çıkarım hatalı olarak işaretlendi'
+    confirmed = panel._amount_display(pending, 'confirmed')  # the reading stays visible; no new call to check
+    assert confirmed[0] == 'Tutar çıkarılamadı' and 'kontrol' not in (confirmed[1] + confirmed[2]).lower()
+    clean_importance = {**pending['importance'], 'needs_review': False, 'needs_review_reasons': []}
+    clean = {**pending, 'importance': clean_importance}
+    assert panel._amount_display(clean, 'clean') == ('Tutar bulunamadı', 'Otomatik okumada metinde tutar bulunmadı', '')
+    html_out = panel.render_item(pending, DAY, {})
+    assert 'Tutar çıkarılamadı' in html_out and 'Tutar açıklanmadı' not in html_out
+    assert 'tutar belirtilmedi' not in html_out
