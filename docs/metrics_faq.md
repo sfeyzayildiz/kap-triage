@@ -1,6 +1,6 @@
 # Metrics cheat sheet (for questions from the instructor or a company)
 
-Every number here was measured with a rule written before the run, unless marked. "dev" = the set used to build or choose; "held-out" = never seen before the run. Updated 2026-11-26. All results on one page: `docs/results.md`.
+Every number here was measured with a rule written before the run, unless marked. "dev" = the set used to build or choose; "held-out" = never seen before the run. Updated 2026-11-29. All results on one page: `docs/results.md`.
 
 ## Search (RAG retrieval)
 Hit@k = recall@k = share of answerable questions whose correct disclosure is in the top k.
@@ -18,6 +18,7 @@ Hit@k = recall@k = share of answerable questions whose correct disclosure is in 
 
 - Hit@3 was computed afterwards from the stored ranks of these runs (no new run); the decisions used @1 and @5.
 - Rerank on Set C was not run (Set C was measured once, before the rerank existed).
+- Set D's 20 questions were used twice (the BM25 / hybrid test, then the rerank decision), so the rerank's 17/20 and 20/20 are results on the set it was chosen on, not an independent held-out estimate. Set C (48, embedding only) is the only search set measured once.
 - Typical miss: right company, wrong disclosure.
 - Why K=20: K does not change @1/@3; 10→20 gains 1 at @5; 50 only costs time. Why no chunking: chunks lose 1-4 at rank 1 and the same-company confusion grows (16→20); texts are short (median 52 words).
 - Pipeline: embedding top 20 → cross-encoder rerank → top 5; +0.7 s per question.
@@ -30,9 +31,9 @@ Hit@k = recall@k = share of answerable questions whose correct disclosure is in 
   - Silent error = not flagged, and one of: the amount differs from the gold amount by **more than 1% (relative)**; the currency differs; the model gave an amount where gold has none (fabricated); the model gave none where gold has one (missed).
   - Levels, all from the same run: level 0 = the frozen extraction's review reasons; level 1 = + `currency_unclear`; level 2 = + `amount_is_projection` and `cumulative_total`. The Set C number is level 2 (`docs/set_c_plan.md`).
   - Upper bound: one-sided 95% Clopper-Pearson (1 of 100 → 4.7%).
-- History: dev 0/100 → held-out Set B 4/100 (FAIL) → error analysis → code checks → Set C 1/100.
+- History: dev 0/100 (Set A; reference 12 adjudicated cases + 88 Matriks records, so no gold set and no bound) → held-out Set B 4/100 (FAIL) → error analysis → code checks → Set C 1/100.
 - **Without an LLM (same Set C, same gold):** the strongest regex in the repo (the October baseline, A) 25/100 silent errors (63/100 found an amount at all); regex + all code checks still 23/100 silent. The money regex written for the code checks (B, not as an extractor) did worse: 29/100, with the checks 26/100. Recount both with `python main.py verify-results` from `evidence/regex_set_c.jsonl`. The LLM system: 1/100. Earlier small number: regex 12/15 vs LLM 15/15 (dev).
-- Ops terms: escape rate 1%. Straight-through rate: 89% for extraction + code checks alone (Set C, level 2); about **78-80% for the live pipeline** with the Matriks cross-check and the source judge (Set D flagged 20-22%; 21-24% on its random 38). The live figure is the one that applies to the panel.
+- Ops terms: escape rate 1%. Straight-through rate: 89% for extraction + code checks alone (Set C, level 2); for the live pipeline with the Matriks cross-check and the source judge, 78-80% per reading (Set D flagged 20-22%; 21-24% on its random 38) and about **74-78% with the two-reading rule** of the nightly list (flagged 22-26%; 24-26% on the random 38). The two-reading figure is the one that applies to the nightly list; both are measurements on Set D's sample, not operational rates.
 
 - Model families on Set A, same frozen prompt and scoring (12 Nov, report only): e4b thinking on **0 silent / 10 flagged**; qwen3:14b thinking off 0 / 15 (same raw 89/100, slower to flag-free parity: it flags more); Turkish-Gemma-9b-T1 5 / 27; e4b thinking off 5 / 8; 26b thinking off 9 / 4; qwen3:14b thinking on did not finish (thinking exhausts the token budget). Three families, no one beats e4b thinking on; remaining errors are definition questions, not capacity.
 
@@ -56,7 +57,7 @@ Hit@k = recall@k = share of answerable questions whose correct disclosure is in 
 - **Repeatability:** a second run of Set C changed amount/currency on 3/100 (temperature 0 is not fully deterministic), but again 1/100 silent (a different item), flagged 12%; that is, 1/100 in each of two runs.
 - **Two readings (Set D, 50 new, 15 Nov):**
   - A "two readings disagree → review" flag added **0** new flags over run a and caught run b's only silent error (1/1); with Set C that is 3 of 3 silent errors among disagreeing items (Set C post-hoc) → adopted for the nightly list (twice the extraction time, ~31 s per disclosure).
-  - Live flag rate on Set D 20-22% (all layers). Run a by layer (an item can have several): model's own flag 5, code checks 4, extraction code 4, source check 2, Matriks cross-check 1 of 11 flagged (counted 25 Nov, `python main.py verify-results`).
+  - Live-pipeline flag rate on Set D: 20-22% per reading (all layers); 22-26% with the two-reading rule (11/50 with reading A's flags or a disagreement, 13/50 with reading B's; `python main.py layer-attribution`). Run a by layer (grouped by recorded reason code; `currency_unclear` and `try_stated_but_currency_try` can come from the model or the code, so their producer is not known; an item can have several): model's own flag 5, code checks 4, extraction code 4, source check 2, Matriks cross-check 1 of 11 flagged (counted 25 Nov, `python main.py verify-results`).
   - Bounds: 12 of the 50 are a census of the "ABD Doları" zone, so the bounds use the random 38, not 0/50: run a 0/38 (95% upper 7.6%), run b 1/38 (11.9%).
   - Set C (level 2) and Set D (live, with the Matriks record) are two systems; do not pool them.
 - **MCP:** the agent's tools are an MCP server (stdio, read-only, local clients only); transport exact 10/10, overhead 0.011 s; a free tool-calling agent picked the right tool 12/16, our constrained router 14/16 (16 dev questions the router was built on, so the result reads "not better", not "worse").

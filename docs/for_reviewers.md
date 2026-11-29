@@ -21,7 +21,9 @@ For a grader or a company reviewer who has not seen the project. Everything belo
 
 ## What is not claimed
 - No user or time study; analyst time saved is not measured.
-- One person labeled every gold set; held-out sets are new disclosures, not new companies.
+- One person labeled all gold data; the development Set A has no full gold set (12 adjudicated cases, the Matriks record for the rest). Held-out sets are new disclosures, not new companies.
+- The rerank's search result (17/20 at rank 1) is measured on the 20 questions it was chosen on, not on an independent held-out set.
+- The nightly morning list, the desk e-mails and the MCP tools do not apply analyst decisions ([architecture](architecture.md#6-analyst-review-what-a-decision-changes)).
 - The importance score did not beat sorting by amount; the live order is a simple, measured rule.
 - The forward test (lists sealed each night before prices exist) was shortened to end with 20 Nov and scored once on 24 Nov (rule Notes 7-9): seals intact, 3 look-first and 3 other items, so the decision is `TOO_FEW` (the bar needs 4 per group). It shows that sealing, the later price pull and the one-time scoring work end to end; it is not a trading claim.
-- Running the full system on licensed data requires a Matriks token. The local analyst panel also runs on sample data. The separate v2 presentation demo uses only synthetic data, and the archived v1 screenshots show the older panel with licensed values masked.
+- Running the full system on licensed data requires a Matriks token. The local analyst panel also runs on sample data. The separate v2 presentation demo uses only synthetic data ([`demo_release.md`](demo_release.md): how it is built and verified, and its limits), and the archived v1 screenshots show the older panel with licensed values masked.

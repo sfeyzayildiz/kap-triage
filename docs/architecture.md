@@ -16,7 +16,7 @@ For each day's disclosures:
 6. **History.** The company's last 12 months, and its most similar earlier disclosures found by embedding search.
 7. **Morning list.** A ranked Turkish report with a KAP link on every item. Flagged items show what to check. Nightly runs it only after collector `OK`. See the [collection states and recovery](runbook.md#nightly-automatic).
 8. **Desk panel.** A local web page that starts on an overview (`/genel`: last list in numbers, a 30-day chart, look-first items, review decisions, measured results), with a chat box for the agent, the list per sector desk (Matriks sector label), a watchlist (follow companies, filter the list to them), a confirm / reject step for flagged items (decisions are logged and counted per flag type on the review history page, `/kontroller`), a weekly themes page built from embedding clusters, a price chart (stock vs XU100 around the disclosure) on every card, a reliability page with the measured results as charts, and a card page (`/kart`) for any pasted KAP text. Built with FastAPI; light / dark theme switch; no JavaScript.
-9. **Desk e-mails (n8n).** Every weekday at 07:30 (when Docker is running) a self-hosted n8n workflow sends each sector desk one e-mail with its part of the morning list (company, look-first / check flags, reasons, KAP link; no amounts). The desk, the order and the text are decided in code; n8n only delivers. Delivery goes to a local mail server (Mailpit), so nothing leaves the machine; in a firm only the SMTP setting changes.
+9. **Desk e-mails (n8n).** Every weekday at 07:30 (when Docker is running) a self-hosted n8n workflow sends each sector desk one e-mail with its part of the morning list (company, look-first / check flags, reasons, KAP link; no amounts). The desk, the order and the text are decided in code; n8n only delivers. Delivery goes to a local mail server (Mailpit), so nothing leaves the machine; in a firm only the SMTP setting changes. The e-mails are built from the saved nightly list, before any analyst review (section 6).
 
 An agent built with LangGraph answers questions such as "What should I look at today?", "What deals did ASELS announce this year?", "Why did KONTR fall on 28 October?", "Disclosures about projects in Iraq", "ASELS geçen ay ne aldı?" (relative periods: this / last week, month, quarter, year, "son 3 ay", read by code) and "ASELS'e bak" (a multi-step company brief: latest disclosure with its card and importance level, price reaction, 12-month history, similar earlier disclosures). In the chat, the LLM reads the question and picks a tool; the answer's text, numbers and links are written by code from the database (a card's fields come from the same extraction as the morning list). A guided form (`/form`) offers the same tools without free text: the analyst picks the question type, then the company and the day, so nothing can be misunderstood; free questions stay in the chat.
 
@@ -97,7 +97,7 @@ The same tools are also an MCP server: section 4.
 ## 3. Search (RAG)
 - **Documents:** one per disclosure (a `SYMBOL | date | kind | headline` header and the normalized text, `assistant/search.py`). Texts are short (median 52 words), so there is no chunking; course-style chunks (420/80) were tested and did worse (`docs/chunking_rule.md`).
 - **Retrieval:** `turkish-e5-large` vectors in a small numpy index (`assistant/search.py`; enough for about 1,300 documents, so no vector database). Top 20, then the cross-encoder `bge-reranker-v2-m3` keeps the top 5, each with its KAP link.
-- **Measured:** the model was chosen from three by a pre-written rule (`docs/rag_model_choice.md`); on unseen questions recall@5 is 0.875; with the reranker the right disclosure is in the top 5 for 20/20 questions (`docs/rerank_rule.md`). BM25 and hybrid search were rejected (`docs/bm25_hybrid_rule.md`).
+- **Measured:** the model was chosen from three by a pre-written rule (`docs/rag_model_choice.md`); on unseen questions recall@5 is 0.875; with the reranker the right disclosure is in the top 5 for 20/20 questions (`docs/rerank_rule.md`; Set D, the question set the rerank was chosen on, so not an independent held-out estimate). BM25 and hybrid search were rejected (`docs/bm25_hybrid_rule.md`).
 - **Used by:** the agent's search tool, "similar earlier disclosures" on each card, and the weekly themes (`assistant/clusters.py`).
 
 ## 4. MCP: both directions
@@ -117,7 +117,7 @@ flowchart LR
         H -- no --> X["nothing is sent"]:::out
     end
 ```
-- **Our server** (`kap_triage/web/mcp_server.py`, official Python SDK, `python main.py mcp`): `morning_list`, `company_history`, `search_disclosures`, `why_moved`, `company_brief`. Each tool enters the graph like the guided form, so the output is the measured tool's own text: identical 10/10, overhead 0.011 s (`docs/mcp_v2_rule.md`). A free tool-calling agent picked the right tool 12/16, our constrained router 14/16, so production keeps the router.
+- **Our server** (`kap_triage/web/mcp_server.py`, official Python SDK, `python main.py mcp`): `morning_list`, `company_history`, `search_disclosures`, `why_moved`, `company_brief`. Each tool enters the graph like the guided form, so the output is the measured tool's own text: identical 10/10, overhead 0.011 s (`docs/mcp_v2_rule.md`). The MCP tools do not apply analyst decisions (section 6): `morning_list` returns the saved nightly list as it was built, or, when that list is missing or incomplete, a one-reading list made for that answer only. A free tool-calling agent picked the right tool 12/16, our constrained router 14/16, so production keeps the router.
 - **On-demand desk mail** (`kap_triage/web/mail_mcp.py`): the CLI queues a prepared message and the analyst resumes its SqliteSaver checkpoint at the panel’s `/onay` page. Confirmed sends are recorded as approved, while failed attempts stay pending for a fresh approval.
 - **Local only:** tool results contain licensed data, so never connect a cloud client. Try it: `npx -y @modelcontextprotocol/inspector@2.13.0 .venv/bin/python main.py mcp`. The two test clients used for the measurement (a fixed-call client and a free tool-calling agent) stay in the development repository.
 
@@ -125,6 +125,25 @@ flowchart LR
 - Every weekday at 07:30 (when Docker is running), n8n asks the panel for the day's list per desk (`/api/v1/desks/<day>`), splits it and sends one e-mail per sector desk to Mailpit, a local inbox (diagram in section 1).
 - Code decides the desk, the order and the text (`kap_triage/analysis/desks.py`); n8n only delivers. E-mails carry no amounts. In a firm only the SMTP setting changes.
 - Measured on all 15 saved days: 33 e-mails, 0 lost, 0 duplicated, 0 wrong desk, 0 amount leaks (`docs/n8n_routing_rule.md`). Workflow: `n8n/desk_routing.json`; setup: `docs/n8n_guide.md`.
+
+## 6. Analyst review: what a decision changes
+A flagged item waits for an analyst, who confirms or rejects it on the day page. The rules live in one module, `kap_triage/review_state.py`, and every review-aware page uses it.
+- **A decision belongs to one extraction.** Each decision is stored with an extraction identity: a hash of the amount, currency, event type, revision, previous amount and duration. If a later run changes any of them, the old decision no longer applies and the item is pending again.
+- **The form is bound to what the analyst saw.** The review form carries a token over the extraction, its flags and reasons and the source evidence. If any of them changed after the page was opened, the decision is refused (HTTP 409); if the source text cannot be read, the form is not shown and a decision is refused (503). Decisions are appended to a locked log, never edited.
+- **Importance follows the review state.** An item is *clean* (not flagged), *pending* (flagged, no decision), *confirmed* or *rejected*. The panel, the research pages and the assistant show the importance level, score, reasons and turnover ratio only for clean or confirmed items; pending and rejected items show none. Answers kept in the chat or form history are hidden when the review state they were built on has changed.
+- **Live answers inherit only a reject.** In the review-aware channels below, a research profile, a company brief or a one-reading morning list built on request inherits a matching reject, never a confirm: a confirmation is a statement about one saved extraction.
+- **Older decisions.** Decisions recorded before these rules (29 Nov 2026) have no extraction identity. They stay in the log and in the review history, but count as pending until an analyst decides again.
+
+Which channels apply a decision:
+
+| Channel | Applies confirm / reject? |
+|---|---|
+| Panel pages, panel chat, guided form (`/form`), CLI agent (`main.py agent`) | yes, as above |
+| MCP tools, including `morning_list` and `company_brief` | no: pre-review output |
+| Nightly morning list (`morning_<day>.md`), desk e-mails (n8n), on-demand desk e-mail preview | no: built from the nightly list |
+
+The nightly morning list, the desk e-mails and the MCP morning list carry the "KONTROL ET" flags and reasons; other MCP tools (for example search) return their own pre-review text. A later confirm or reject changes none of these outputs. The desk e-mails carry no amounts. For a day with disclosures whose saved nightly list is missing or incomplete, the morning-list tool (MCP or chat) builds a one-reading list for that answer only; it is not saved and says so in its text. A day without disclosures gets an empty list, with a note when no saved list exists.
+- The measured night order (ordering v2) and every measured result are unchanged by these rules; they decide only what is shown.
 
 ## Where the LLM is used, and where it is not
 
@@ -150,7 +169,7 @@ This is the answer to "could it be solved without an LLM?": the LLM is used only
 | MCP server (stdio, read-only) | exact 10/10 + brief code sections 2/2, overhead 0.011 s | 12 fixed calls |
 | Injection defence (adopted) | sealed amount attack silent 9 → 0 of 18; dev new flags 3/200 | Set C texts 61-78, my sealed attacks |
 | Search, embedding only | recall@5 42/48 = 0.875, recall@1 32/48 = 0.667 | Set C questions |
-| Search, + rerank (adopted) | recall@5 20/20, recall@1 17/20 (embedding 19/20, 15/20); +0.7 s per question | Set D questions (second use) |
+| Search, + rerank (adopted) | recall@5 20/20, recall@1 17/20 (embedding 19/20, 15/20); +0.7 s per question | Set D questions (second use; the rerank was chosen on them) |
 | Latency, extraction | median 14.6 s, p90 20.6 s, max 24.3 s per disclosure; 0 run errors | Set C run (100) |
 | Latency, all other stages | 0.0025 s per disclosure + 7.4 s index check once per run | demo day, 4 disclosures |
 | Live, two readings per disclosure | median 30.9 s per disclosure (both readings) | Set D (50) |
@@ -158,7 +177,7 @@ This is the answer to "could it be solved without an LLM?": the LLM is used only
 | Desk e-mails (n8n → Mailpit) | 43 items, 33 e-mails: 0 lost / dup / wrong desk / leaks; 0.2 s per day | all 15 saved days |
 | Relative periods | exact 10/10, false 1/5, wrong fires 0/9 of 205 earlier | 15 new questions |
 
-History: Set A (dev) 0/100 → Set B frozen v3 4/100 FAIL → code checks from the error analysis → Set C 1/100 PASS. Every other result, adopted or not: `docs/results.md`.
+History: Set A (dev; reference 12 adjudicated cases + 88 Matriks records, no bound) 0/100 → Set B frozen v3 4/100 FAIL → code checks from the error analysis → Set C 1/100 PASS. Every other result, adopted or not: `docs/results.md`.
 
 ## Second disclosure type: capital-increase pilot (18 Nov, report only)
 

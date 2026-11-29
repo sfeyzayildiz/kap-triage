@@ -19,6 +19,7 @@ Every measured part of the project has a rule file (`*_rule.md`) that was commit
 |---|---|
 | [runbook.md](runbook.md) | Nightly job, pulls, pauses, recovery, daily use. |
 | [docker.md](docker.md) | Running with Docker (Ollama on the host, `data/` mounted). |
+| [demo_release.md](demo_release.md) | The public synthetic demo: how to run it, its security settings, the reproducible wheel, the container verification and the accepted limits. |
 | [n8n_guide.md](n8n_guide.md) | Desk e-mail workflow: import and run. |
 | [latency.md](latency.md) | What latency is measured and how it is reported. |
 

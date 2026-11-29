@@ -19,12 +19,18 @@ A working prototype for "Yeni İş İlişkisi" (new business relationship) discl
 
 This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)).
 
+## In 30 seconds
+- **Problem:** An analyst gets these disclosures every day (1-2 on a normal day, more on busy ones) and must pick the ones that matter. The texts have traps: TL and USD get mixed up, a revision looks like a new order, a one-year estimate looks like the contract value.
+- **Solution:** After a successful nightly collection, a local LLM reads each disclosure twice and code checks the facts. Unclear items receive a "KONTROL ET" (verify) flag. The analyst gets a ranked morning list with reasons and a KAP link on each item, and confirms or rejects each flag in the panel. Each sector desk can receive its part by e-mail.
+- **Result:** On 100 disclosures it had never seen, 1 wrong amount or currency passed without a warning (95% upper bound 4.7%). Before each test, I recorded the criteria for passing it in Git. Recount all five results yourself with `python main.py verify-results`: Set C, the regex comparison, Set D, prompt injection and Set D search; the files are in `evidence/` and contain no licensed content.
+- **Why not the data vendor's record?** Matriks has no record for 1 in 6 disclosures, and its record never says when it is unsure. Here it is a second opinion.
+
 ## Two ways to view the UI
 
-This branch provides two separate web entry points so the interface can be demonstrated safely without licensed data or local models:
+The repository has two separate web entry points, so the interface can be shown without licensed data or local models:
 
 - **Full local analyst panel (`kap_triage.web.app:app`)** — shown in the GIF above. Runs locally with DuckDB, Ollama queries, watchlists, analyst confirm/reject logging, and e-mail approvals (`python main.py panel --sample`).
-- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the walkthrough GIF and two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM.
+- **Isolated synthetic presentation demo (`kap_triage.demo.app:app`)** — shown in the walkthrough GIF and two dark-theme screenshots below. A lightweight, read-only app (`fastapi` + `uvicorn` only) serving 57 synthetic disclosures, 35 days, 12 fictional companies, and 8 prepared scenarios from a validated JSON fixture, with no database, external network, or live LLM. How it is secured, built and verified: [`docs/demo_release.md`](docs/demo_release.md).
 
 ### Synthetic presentation demo (`kap_triage.demo.app:app`)
 
@@ -34,7 +40,7 @@ This branch provides two separate web entry points so the interface can be demon
 
 ![Synthetic presentation demo — /genel financial overview in dark theme with left navigation](docs/img/demo_genel_dark.png)
 
-**1. Financial overview (`/genel`):** Uses a narrow left navigation menu starting with `Genel bakış`, highlights the 4 November SGL1 review example at the top (`Kaynağı incele →`), and lists up to five synthetic "Yeni İş İlişkisi" (new business relationship) disclosures in priority order. Analysts can filter by day, company, importance, and review status (`Gün`, `Şirket`, `Önem`, `Kontrol`). Further down the page, the separate 13 November synthetic price chart (common base `12 Kas 2026 = 100`) stays fixed when the filters change.
+**1. Financial overview (`/genel`):** Uses a narrow left navigation menu starting with `Genel bakış`, highlights the 4 November SGL1 review example at the top (`Kaynağı incele →`), and lists up to five synthetic "Yeni İş İlişkisi" (new business relationship) disclosures: flagged items first (newest first, without an importance level, because their amount is not confirmed), then unflagged items by importance. Analysts can filter by day, company, importance, and review status (`Gün`, `Şirket`, `Önem`, `Kontrol`). Further down the page, the separate 13 November synthetic price chart (common base `12 Kas 2026 = 100`) stays fixed when the filters change.
 
 ![Synthetic presentation demo — SGL1 disclosure detail and human-review warning in dark theme with left navigation](docs/img/demo_sgl1_dark.png)
 
@@ -50,15 +56,7 @@ python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765 --no-acce
 # open http://127.0.0.1:8765/genel
 ```
 
-Use this loopback HTTP address for local testing and HTTPS for hosted demos. Keep Uvicorn access logging disabled in both cases. If you use a reverse proxy, configure its logs to omit query strings so that research input is kept out of access logs.
-
-*Branch test note. The partial offline run on `2367e29` passed **175 tests**. It skipped four test files that depend on approvals (`tests/test_app.py`, `tests/test_approvals.py`, `tests/test_mail_mcp.py`, and `tests/test_system.py`) because `langgraph-checkpoint-sqlite==3.0.3` was unavailable in the local cache. On `bc78829`, all **30 demo and chart tests** passed (`tests/test_demo.py` and `tests/test_charts.py`).*
-
-## In 30 seconds
-- **Problem:** An analyst gets these disclosures every day (1-2 on a normal day, more on busy ones) and must pick the ones that matter. The texts have traps: TL and USD get mixed up, a revision looks like a new order, a one-year estimate looks like the contract value.
-- **Solution:** After a successful nightly collection, a local LLM reads each disclosure twice and code checks the facts. Unclear items receive a "KONTROL ET" (verify) flag. The analyst gets a ranked morning list with reasons and a KAP link on each item. Each sector desk can receive its part by e-mail.
-- **Result:** On 100 disclosures it had never seen, 1 wrong amount or currency passed without a warning (95% upper bound 4.7%). Before each test, I recorded the criteria for passing it in Git. Recount all five results yourself with `python main.py verify-results`: Set C, the regex comparison, Set D, prompt injection and Set D search; the files are in `evidence/` and contain no licensed content.
-- **Why not the data vendor's record?** Matriks has no record for 1 in 6 disclosures, and its record never says when it is unsure. Here it is a second opinion.
+Use this loopback HTTP address for local testing and HTTPS for hosted demos. Keep Uvicorn access logging disabled in both cases. If you use a reverse proxy, configure its logs to omit query strings so that research input is kept out of access logs. Hosting settings, the reproducible wheel, the container check and the demo's limits are in [`docs/demo_release.md`](docs/demo_release.md).
 
 ## Check the claims in 2 minutes
 
@@ -76,7 +74,7 @@ python -m pytest -q
 ruff check .
 ```
 
-`verify-results` prints five `MATCH` lines. The recorded full run on `main` passed 166 tests. See the branch test note above for the partial offline run and the demo and chart checks. `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
+`verify-results` prints five `MATCH` lines. The test suite has 537 tests; all passed in a clean clone and in GitHub Actions on 29 Nov 2026 (the tests use a fake model and made-up data). `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
 
 The [runbook](docs/runbook.md#nightly-automatic) describes how incomplete collection affects the morning list and desk e-mails. The [architecture notes](docs/architecture.md#model-provenance-in-saved-runs) explain what the new JSONL metadata records and what it can verify.
 
@@ -95,7 +93,7 @@ To run the same tests and lint checks as CI, install the test tools with `.venv/
 ## The story: it failed first
 | step | data | silent errors | result | why it counts or not |
 |---|---|---|---|---|
-| Prompt v3 on the texts it was developed on | Set A | 0 / 100 | looked perfect | **Does not count:** the prompt was tuned on these texts, like seeing the exam questions in advance. |
+| Prompt v3 on the texts it was developed on | Set A | 0 / 100 | looked perfect | **Does not count:** the prompt was tuned on these texts, like seeing the exam questions in advance. The reference was 12 hand-adjudicated cases and the Matriks record for the other 88, so there is no bound. |
 | The same frozen system on unseen texts | Set B | 4 / 100 | **FAIL** (bar: at most 1) | The honest test. The prompt was not touched afterwards, as the rule said. |
 | Code checks built from Set B's errors, on new unseen texts | Set C | **1 / 100**, 11 flagged | **PASS** | Measured on texts nobody had seen, with the bar written before the run. |
 
@@ -150,7 +148,7 @@ flowchart LR
 | when | what happens | built with |
 |---|---|---|
 | **Every night, 23:43** | pulls the day's disclosures (one pull, enforced in code), reads each text twice with a local LLM, checks the facts in code, builds the morning list, sends a phone alert | launchd, Ollama, DuckDB |
-| **Weekdays, 07:30** (when Docker is running) | e-mails each sector desk its part of the list (no amounts) | n8n, local mail inbox |
+| **Weekdays, 07:30** (when Docker is running) | e-mails each sector desk its part of the list (no amounts; built before any analyst review, with the flags) | n8n, local mail inbox |
 | **Any time** | panel with an overview, a watchlist and a confirm / reject step for flagged items (with a review history); guided form; chat agent that searches all past disclosures; a card from any pasted KAP text (`/kart`) | LangGraph, RAG (`turkish-e5-large` + reranker) |
 | **From local AI tools** | the agent's tools as an MCP server (local clients only); on-demand desk e-mail prepared by the CLI and approved or rejected at the panel’s `/onay` page; the LangGraph interrupt is saved with SqliteSaver | MCP, both directions |
 | **On every change** | ruff, pytest and the five-result check; panel, n8n and mail inbox start with one command | GitHub Actions, Docker |
@@ -164,7 +162,7 @@ Each test has a rule file with the measurement and the pass bar, committed befor
 |---|---|---|
 | Local LLM extraction | 1 silent error in 100 unseen texts; ~15 s per reading, ~31 s per disclosure in the nightly list (two readings) | [rule](docs/set_c_plan.md) |
 | Without an LLM | the strongest regex in the repo (the October baseline): 25 silent errors in 100 | [rule](docs/regex_baseline_rule.md) |
-| RAG search | right disclosure in the top 5: 20/20; at rank 1: 17/20 (15 without the reranker) | [rule](docs/rerank_rule.md) |
+| RAG search | right disclosure in the top 5: 20/20; at rank 1: 17/20 (15 without the reranker; the reranker was chosen on these 20 questions) | [rule](docs/rerank_rule.md) |
 | LangGraph agent | intended link in the top 5: 18/20 | [rule](docs/router_v2_rule.md) |
 | n8n desk e-mails | 15 saved days, 33 e-mails: 0 lost, 0 wrong desk, 0 amount leaks | [rule](docs/n8n_routing_rule.md) |
 
@@ -184,16 +182,19 @@ Each test has a rule file with the measurement and the pass bar, committed befor
 **Tried and dropped**, each by a bar written before the test: three scope guards, LLM-written answers, BM25 and hybrid search, chunking, and two other disclosure types. All results on one page: [`docs/results.md`](docs/results.md).
 
 ## Limits
-- Small test sets (100 / 48 / 20 / 18), so the bounds are wide. One person labeled all data.
-- Live, about 1 in 5 disclosures goes to a person (Set D, 20-22%), above the 15% flag bar set for the test set. No single check causes it: of run a's 11 flagged items, the model's own flag is on 5, the code checks on 4, the extraction code on 4, the source check on 2, the Matriks cross-check on 1 (an item can have several; counted 25 Nov from `evidence/set_d.jsonl`, descriptive only).
+- Small test sets (100 / 48 / 20 / 18), so the bounds are wide. One person labeled all data. Held-out means new disclosures, not new companies (35 of Set C's 59 companies also appear in Set B).
+- On 50 new texts (Set D), the live pipeline sent 20-22% of disclosures to a person per reading, and 22-26% with the two-reading rule the nightly list uses: about 1 in 4 to 1 in 5, above the 15% flag bar set for the test set. No single check causes it: of run a's 11 flagged items, the model's own flag is on 5, the code checks on 4, the extraction code on 4, the source check on 2, the Matriks cross-check on 1 (reason-code groups, `currency_unclear` and `try_stated_but_currency_try` can come from the model or the code, so their producer is not known; an item can have several; counted 25 Nov from `evidence/set_d.jsonl`, descriptive only).
 - Ordering: sorting by amount alone did as well (12/12 top picks). The value is in reading the amount right and flagging what is unclear, not in the ranking formula.
 - One disclosure type; two more were piloted and did not pass their bars. The chat has no scope check (the guided form avoids this).
+- Search: the reranker was chosen on the same 20 questions that report its 17/20, so that number is not an independent held-out estimate.
+- The nightly list, the desk e-mails and the MCP tools do not apply analyst decisions. The panel, the guided form and the CLI agent apply the analyst's confirm or reject; decisions recorded before 29 Nov 2026 need a new decision ([how review works](docs/architecture.md#6-analyst-review-what-a-decision-changes)).
 - Analyst time saved was not measured. Runs nightly on one laptop, with one local model and no fallback model.
+- The demo container was verified once in CI but is not published as an image; its accepted limits are in [`docs/demo_release.md`](docs/demo_release.md#accepted-limits).
 
 All limits: [`docs/system_card.md`](docs/system_card.md). Where I was wrong: [`docs/known_issues.md`](docs/known_issues.md).
 
 ## How this was built
-I led the project. I chose the problem and the scope with the instructor, obtained the data permission from Matriks, and decided what was adopted and what was dropped. I labeled every gold set by hand (about 350 disclosures in Sets A-D, plus the two pilots) and wrote the evaluation questions and the sealed attack sentences. I designed the measurement rules together with the assistant: I chose what to measure and the key choices, and approved each written rule before its run. I ran every measurement on my own machine, where the licensed data stays.
+I led the project. I chose the problem and the scope with the instructor, obtained the data permission from Matriks, and decided what was adopted and what was dropped. I labeled the gold data by hand (Sets B, C and D, the disputed cases of the development Set A, whose other cases use the Matriks record as the reference, and the two pilots) and wrote the evaluation questions and the sealed attack sentences. I designed the measurement rules together with the assistant: I chose what to measure and the key choices, and approved each written rule before its run. I ran every measurement on my own machine, where the licensed data stays.
 
 Most of the code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests (CI on every change). By rule, the assistant worked with counts and ids only: it did not read the licensed data, the gold labels or the held-out questions, so it could not tune the system to them (the slips are recorded in [`docs/known_issues.md`](docs/known_issues.md), C3). External reviews were checked item by item against the code. Version 2 (the `kap_triage/` package, from 23 Nov) is developed the same way, with the support of an AI coding assistant, and every v2 change is merged only after I have read and approved it.
 
