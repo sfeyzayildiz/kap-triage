@@ -4,7 +4,7 @@ Morning triage for KAP "Yeni İş İlişkisi" disclosures. Everything runs on on
 
 The code is the `kap_triage/` package (`collect`, `analysis`, `assistant`, `web`) with one entry point, `main.py`; version 1 kept the same code in `scripts/` ([`v1_to_v2_map.md`](v1_to_v2_map.md)).
 
-Design principle: **the LLM extracts facts, code applies business rules.** Code flags contradictions (`needs_review`) and never fixes them. The LLM's outputs are the extracted fields, the source judge's "fact or instruction" verdict and the chat's tool choice; every sentence, score and KAP link shown to the analyst is written by code, and an extracted amount is shown next to the sentence it came from.
+Design principle: **the LLM extracts facts, code applies business rules.** Code flags contradictions (`needs_review`) and never fixes them. The LLM's outputs are the extracted fields, the source judge's "fact or instruction" verdict and the chat's tool choice; every sentence, score and KAP link shown to the analyst is written by code, and an extracted amount is shown next to the sentence it came from (or with a note when that sentence cannot be found).
 
 ## What the system does
 For each day's disclosures:
@@ -133,6 +133,7 @@ A flagged item waits for an analyst, who confirms or rejects it on the day page.
 - **Importance follows the review state.** An item is *clean* (not flagged), *pending* (flagged, no decision), *confirmed* or *rejected*. The panel, the research pages and the assistant show the importance level, score, reasons and turnover ratio only for clean or confirmed items; pending and rejected items show none. Answers kept in the chat or form history are hidden when the review state they were built on has changed.
 - **Live answers inherit only a reject.** In the review-aware channels below, a research profile, a company brief or a one-reading morning list built on request inherits a matching reject, never a confirm: a confirmation is a statement about one saved extraction.
 - **Older decisions.** Decisions recorded before these rules (29 Nov 2026) have no extraction identity. They stay in the log and in the review history, but count as pending until an analyst decides again.
+- **History and counts.** The review history (`/kontroller`) keeps every record and shows its state (`review_state.decision_states`): "geçerli" only when the saved list's extraction matches the record; otherwise changed by a later decision, for an older extraction, no current extraction found, or older format. The counts use the newest decision for each known extraction; a record without extraction identity counts only for a disclosure that has no identified record, so no extraction is counted twice. A decision's reasons are the ones stored with it; when none were stored, the count says so instead of reading today's list. `panel --stats` prints the raw record count and the counted decisions separately.
 
 Which channels apply a decision:
 

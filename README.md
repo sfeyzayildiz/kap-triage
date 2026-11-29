@@ -13,11 +13,14 @@
 
 *Captioned walkthrough of the full local panel (`kap_triage.web.app:app`) on made-up sample data (licensed data stays on my computer). It steps through 8 views: Financial Overview (light, price chart, dark), Morning List & SGL1 alert, Research Assistant, Text Analysis Card, Behind the Analysis, and Data & System Verification.*
 
-A working prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul. It runs nightly on real data, on one laptop, with local models only. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
+A single-user research prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul, with a measured evaluation; it is not a production system. Version 1 runs nightly on real data, on one laptop, with local models only. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
 
 **Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
 
-This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)).
+This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)). When version 2 was created (23 Nov), its panel pages and morning lists on the sample data were byte-identical to version 1's; since then the panel was redesigned and the review rules changed, while the measured night order stayed the same. The version 2 panel was checked by the author on a copy of the real data (29 Nov 2026). The nightly job still runs version 1: the version 2 nightly path has not run on live data.
+
+## Why this is hard in finance
+A wrong number can look exactly like a right one. A language model can write fluent text and still read TL as USD, take a one-year estimate for the contract value, or follow a sentence planted in the disclosure. In a disclosure feed, such an error is costly because it can reach a decision without anyone noticing. So this project measures *silent* errors (a wrong amount or currency shown without a warning), not fluency. The LLM extracts the fields and judges whether an amount's sentence reads like an instruction (in the chat it also picks a tool); code checks the fields and flags what is unclear; an amount is shown with the sentence it appears in, or with a note when that sentence cannot be found; and a person confirms or rejects each flag. The price is a high review rate (on Set D, about 1 in 4 to 1 in 5 disclosures goes to a person) and answers that are lists of sourced records rather than explanations. A general financial question-answering assistant was not built or tested, and nothing here claims one.
 
 ## In 30 seconds
 - **Problem:** An analyst gets these disclosures every day (1-2 on a normal day, more on busy ones) and must pick the ones that matter. The texts have traps: TL and USD get mixed up, a revision looks like a new order, a one-year estimate looks like the contract value.
@@ -74,7 +77,7 @@ python -m pytest -q
 ruff check .
 ```
 
-`verify-results` prints five `MATCH` lines. The test suite has 537 tests; all passed in a clean clone and in GitHub Actions on 29 Nov 2026 (the tests use a fake model and made-up data). `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
+`verify-results` prints five `MATCH` lines. The test suite (a fake model and made-up data) checks the software on every change in CI; it is not evidence of accuracy, which comes from the measured results. `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
 
 The [runbook](docs/runbook.md#nightly-automatic) describes how incomplete collection affects the morning list and desk e-mails. The [architecture notes](docs/architecture.md#model-provenance-in-saved-runs) explain what the new JSONL metadata records and what it can verify.
 
@@ -116,7 +119,7 @@ The same card in the panel (sample data, made up). The source sentence is the pl
 Measured on 18 real texts with a planted sentence: without the defence, 9 attacks succeeded silently; with it, 0 (95% upper bound 15.3%), with 3 extra flags on 200 normal texts ([rule](docs/layered_defence_rule.md)). Only texts with a vendor record were measured, with one attack wording. Try it yourself: step 3 of the [tour](sample/README.md#a-10-minute-tour), or the hidden-instruction example of kap-kart ([`sample/kart/4_gizli_talimat.txt`](sample/kart/4_gizli_talimat.txt), paste it into `/kart`).
 
 ## How it works
-**The LLM reads text; code decides.** The LLM has three jobs: it extracts the facts from the disclosure text, judges whether the sentence an amount came from reads like an instruction, and, in the chat, picks a tool. Every sentence, score, ranking and link that people see is written by code from the database, and every extracted amount is shown next to the sentence it came from. Purple = LLM, grey = code, blue = data, green = what people see.
+**The LLM reads text; code decides.** The LLM has three jobs: it extracts the facts from the disclosure text, judges whether the sentence an amount came from reads like an instruction, and, in the chat, picks a tool. Every sentence, score, ranking and link that people see is written by code from the database, and every extracted amount is shown next to the sentence it came from (or with a note when that sentence cannot be found). Purple = LLM, grey = code, blue = data, green = what people see.
 
 ```mermaid
 flowchart LR
@@ -188,7 +191,9 @@ Each test has a rule file with the measurement and the pass bar, committed befor
 - One disclosure type; two more were piloted and did not pass their bars. The chat has no scope check (the guided form avoids this).
 - Search: the reranker was chosen on the same 20 questions that report its 17/20, so that number is not an independent held-out estimate.
 - The nightly list, the desk e-mails and the MCP tools do not apply analyst decisions. The panel, the guided form and the CLI agent apply the analyst's confirm or reject; decisions recorded before 29 Nov 2026 need a new decision ([how review works](docs/architecture.md#6-analyst-review-what-a-decision-changes)).
-- Analyst time saved was not measured. Runs nightly on one laptop, with one local model and no fallback model.
+- Questions are not always understood. A date outside the phrase table (for example a month and a year) falls back to the last 12 months, and the answer states the period it used. Qualifiers such as "large", "won" or "updated" are not applied as filters. Yes/no questions get a list, and search cannot say that no matching disclosure exists. These were observed by the author in a manual check on a copy of the real data (29 Nov 2026): no rule and no count, so they are not a benchmark.
+- An amount the system cannot read, for example a contract in several currencies, is flagged and shown as "could not be extracted"; it is never summed or guessed. The analyst can confirm or reject the reading but cannot enter an amount, so such a contract gets no size points, however large it is.
+- Analyst time saved was not measured, so no reduction in workload is claimed. Runs nightly on one laptop (version 1), with one local model and no fallback model, for one analyst without a login.
 - The demo container was verified once in CI but is not published as an image; its accepted limits are in [`docs/demo_release.md`](docs/demo_release.md#accepted-limits).
 
 All limits: [`docs/system_card.md`](docs/system_card.md). Where I was wrong: [`docs/known_issues.md`](docs/known_issues.md).

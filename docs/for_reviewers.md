@@ -20,7 +20,8 @@ For a grader or a company reviewer who has not seen the project. Everything belo
 9. `/kart` in the panel (or `python main.py kart text.txt`): paste a public KAP "Yeni İş İlişkisi" text and get the same card the nightly job builds, on your own computer (needs Ollama). Four made-up trap examples are in `sample/kart/`.
 
 ## What is not claimed
-- No user or time study; analyst time saved is not measured.
+- No user or time study; analyst time saved is not measured, so no reduction in workload is claimed.
+- A single-user research prototype, not a production system. The nightly job still runs version 1; version 2 was checked on the sample data and, by the author, on a copy of the real data.
 - One person labeled all gold data; the development Set A has no full gold set (12 adjudicated cases, the Matriks record for the rest). Held-out sets are new disclosures, not new companies.
 - The rerank's search result (17/20 at rank 1) is measured on the 20 questions it was chosen on, not on an independent held-out set.
 - The nightly morning list, the desk e-mails and the MCP tools do not apply analyst decisions ([architecture](architecture.md#6-analyst-review-what-a-decision-changes)).
