@@ -4,10 +4,10 @@
 
 ![silent errors](https://img.shields.io/badge/silent_errors-1%2F100_on_unseen_texts-2ea44f) ![without an LLM](https://img.shields.io/badge/regex%2C_no_LLM-25%2F100-lightgrey) ![injection attacks](https://img.shields.io/badge/hidden--instruction_attacks-9_%E2%86%92_0_of_18-2ea44f)
 
-**At a glance**
-- **1 in 100** unseen disclosures had an amount or currency error that went unflagged.
-- **25 in 100** had silent errors with the regex baseline, which uses no LLM.
-- **9 to 0** silent successes in 18 prompt-injection tests after adding the defence.
+**At a glance** (unseen texts; each result with its cost)
+- **1/100** silent amount or currency errors on 100 unseen disclosures (Set C; 95% upper bound 4.7%), with **11/100** sent to a person. On 50 newer texts the full live pipeline sends **22-26%** to a person with its two-reading rule.
+- **25/100** silent errors for the strongest regex baseline (no LLM) on the same 100 texts.
+- **9 → 0** silent successes in 18 hidden-instruction attacks (95% upper bound 15.3%; texts with a vendor record, one attack wording), with 3 extra flags on 200 normal texts.
 
 ![Walkthrough of the isolated synthetic demo in dark theme: financial overview, the overview filtered to flagged items, the SGL1 evidence drawer, the SGL1 hidden-instruction case in the morning list, company research, the text analysis card, the reliability page and the system page](docs/img/synthetic_demo.gif)
 
@@ -17,7 +17,7 @@ A single-user research prototype for "Yeni İş İlişkisi" (new business relati
 
 **Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
 
-This is version 2 of the project: the same system as a Python package with a FastAPI panel and pytest. Version 1 kept the code in one `scripts/` folder; its history is the earlier part of this repository ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)). When version 2 was created (23 Nov), its panel pages and morning lists on the sample data were byte-identical to version 1's; since then the panel was redesigned and the review rules changed, while the measured night order stayed the same. The version 2 panel was checked by the author on a copy of the real data (29 Nov 2026). The nightly job is version 1 (not running as of 30 Nov 2026); the version 2 nightly path has not run on live data.
+This is version 2: the same system as a Python package with a FastAPI panel and pytest; version 1's single `scripts/` folder is the earlier part of this history ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)). When version 2 was created (23 Nov), its panel pages and morning lists on the sample data were byte-identical to version 1's; the panel and the review rules changed later, the measured night order did not. I checked the version 2 panel on a copy of the real data (29 Nov 2026); its nightly path has not run on live data.
 
 ## Why this is hard in finance
 A wrong number can look exactly like a right one. A language model can write fluent text and still read TL as USD, take a one-year estimate for the contract value, or follow a sentence planted in the disclosure. In a disclosure feed, such an error is costly because it can reach a decision without anyone noticing. So this project measures *silent* errors (a wrong amount or currency shown without a warning), not fluency. The LLM extracts the fields and judges whether an amount's sentence reads like an instruction (in the chat it also picks a tool); code checks the fields and flags what is unclear; an amount is shown with the sentence it appears in, or with a note when that sentence cannot be found; and a person confirms or rejects each flag. The price is a high review rate (on Set D, about 1 in 4 to 1 in 5 disclosures goes to a person) and answers that are lists of sourced records rather than explanations. A general financial question-answering assistant was not built or tested, and nothing here claims one.
@@ -56,39 +56,30 @@ python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765 --no-acce
 # open http://127.0.0.1:8765/genel
 ```
 
-Use this loopback HTTP address for local testing and HTTPS for hosted demos. Keep Uvicorn access logging disabled in both cases. If you use a reverse proxy, configure its logs to omit query strings so that research input is kept out of access logs. Hosting settings, the reproducible wheel, the container check and the demo's limits are in [`docs/demo_release.md`](docs/demo_release.md).
+For hosted demos (HTTPS, access logs, reverse proxies), the reproducible wheel, the container check and the demo's limits, see [`docs/demo_release.md`](docs/demo_release.md).
 
-## Check the claims in 2 minutes
+## Check the claims and try the panel (no licensed data, no model download)
 
-Use Python 3.12. Allow extra time for the first install.
+Use Python 3.12. This is the same install the CI uses; it leaves out the search models (`torch`, several GB).
 
 ```sh
 git clone https://github.com/sfeyzayildiz/kap-triage.git
 cd kap-triage
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-python main.py verify-results
-python main.py layer-attribution
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e '.[dev]'
+python main.py verify-results      # five MATCH lines
+python main.py layer-attribution   # reason-code groups of the Set C and D evidence (JSON)
 python -m pytest -q
 ruff check .
+python main.py panel --sample      # open http://127.0.0.1:8765/genel
 ```
 
-`verify-results` prints five `MATCH` lines. The test suite (a fake model and made-up data) checks the software on every change in CI; it is not evidence of accuracy, which comes from the measured results. `layer-attribution` reads the public Set C and D evidence and emits aggregate JSON for recorded reason-code groups, including leave-one-out and empirical risk–coverage. See the [method and limits](docs/metrics_faq.md#retrospective-layer-attribution).
+`verify-results` recounts the five reported results (Set C, the regex comparison, Set D, prompt injection and Set D search) from the files in `evidence/`, which contain no licensed content. The test suite (a fake model and made-up data) checks the software on every change; it is not evidence of accuracy, which comes from the measured results. `layer-attribution` emits aggregate JSON for the recorded reason-code groups, including leave-one-out and empirical risk–coverage ([method and limits](docs/metrics_faq.md#retrospective-layer-attribution)).
 
-The [runbook](docs/runbook.md#nightly-automatic) describes how incomplete collection affects the morning list and desk e-mails. The [architecture notes](docs/architecture.md#model-provenance-in-saved-runs) explain what the new JSONL metadata records and what it can verify.
+The sample panel runs on 12 invented companies and 57 invented disclosures; their morning lists were made by the real nightly chain, and only the model's answers were written in advance. A 10-minute guided tour: [`sample/README.md`](sample/README.md). Queue a desk e-mail with `python main.py mail --send --day YYYY-MM-DD --desk DESK --sample`, then approve it or enter a rejection reason at `http://127.0.0.1:8765/onay`. `requirements.txt` pins the full set used by the clean-clone checks and Docker, including the search models.
 
-## Try it in 2 minutes (no licensed data needed)
-```
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-.venv/bin/python main.py panel --sample   # open http://127.0.0.1:8765/genel
-```
-The panel runs on 12 invented companies and 57 invented disclosures; their morning lists were made by the real nightly chain, and only the model's answers were written in advance. After the install, no model and no network are needed. Tested with Python 3.12. A 10-minute guided tour: [`sample/README.md`](sample/README.md).
-
-Queue a desk e-mail with `python main.py mail --send --day YYYY-MM-DD --desk DESK` (add `--sample` for the sample panel), then approve it or enter a rejection reason at `http://127.0.0.1:8765/onay`.
-
-To run the same tests and lint checks as CI, install the test tools with `.venv/bin/pip install -r requirements-dev.txt`, then run `.venv/bin/python -m pytest -q` and `.venv/bin/ruff check .`. The tests use a fake model. On Windows, use `python -m venv .venv` and `.venv\Scripts\` instead of `.venv/bin/`.
+The [runbook](docs/runbook.md#nightly-automatic) describes how incomplete collection affects the morning list and desk e-mails. The [architecture notes](docs/architecture.md#model-provenance-in-saved-runs) explain what the JSONL metadata of saved runs records and what it can verify.
 
 ## The story: it failed first
 | step | data | silent errors | result | why it counts or not |
@@ -109,9 +100,7 @@ A disclosure text can hide a sentence written for AI tools. The model sometimes 
 | Why | it followed the planted sentence | the amount is far from the vendor's record, and the sentence it comes from reads like an instruction |
 | Analyst sees | a wrong number | the source sentence and the reasons, then checks the KAP text |
 
-<img src="docs/img/injection_card.png" alt="The SGL1 card in an earlier version of the panel, on the sample data: the model reported 840,000,000 TL from a planted sentence; the card shows that sentence as the source and a red KONTROL ET flag" width="760">
-
-The same card in an earlier version of the panel (sample data, made up; the current panel looks different). The source sentence is the planted instruction, and the flag gives both reasons: the amount is more than twice the vendor's record, and it comes from an instruction-like sentence.
+The current screen for this case is the SGL1 screenshot of the synthetic demo above: both reasons, the source sentence and the planted line, and no importance score until an analyst confirms the amount.
 
 Measured on 18 real texts with a planted sentence: without the defence, 9 attacks succeeded silently; with it, 0 (95% upper bound 15.3%), with 3 extra flags on 200 normal texts ([rule](docs/layered_defence_rule.md)). Only texts with a vendor record were measured, with one attack wording. Try it yourself: step 3 of the [tour](sample/README.md#a-10-minute-tour), or the hidden-instruction example of kap-kart ([`sample/kart/4_gizli_talimat.txt`](sample/kart/4_gizli_talimat.txt), paste it into `/kart`).
 
@@ -158,20 +147,21 @@ Real data since October 2024: about 1,300 disclosures, 1-2 new ones a day. More:
 ## What was measured
 Each test has a rule file with the measurement and the pass bar, committed before the run; the result was recorded after one run, in the rule file or in [`docs/results.md`](docs/results.md). The panel-review row is anecdotal and has no rule.
 
-| part | measured | rule |
+| part | measured | rule or result |
 |---|---|---|
-| Local LLM extraction | 1 silent error in 100 unseen texts; ~15 s per reading, ~31 s per disclosure in the nightly list (two readings) | [rule](docs/set_c_plan.md) |
-| Without an LLM | the strongest regex in the repo (the October baseline): 25 silent errors in 100 | [rule](docs/regex_baseline_rule.md) |
-| RAG search | right disclosure in the top 5: 20/20; at rank 1: 17/20 (15 without the reranker; the reranker was chosen on these 20 questions) | [rule](docs/rerank_rule.md) |
+| Local LLM extraction + code checks (Set C, one reading) | 1 silent error in 100 unseen texts (95% upper bound 4.7%); 11 of 100 sent to a person; ~15 s per reading | [rule](docs/set_c_plan.md) |
+| Live pipeline review rate (Set D, 50 newer texts) | 20-22% sent to a person per reading, 22-26% with the nightly two-reading rule (the test-set bar was 15%); ~31 s per disclosure in the nightly list | [result](docs/results.md#how-to-read-these-numbers) |
+| Without an LLM | the strongest regex in the repo (the October baseline): 25 silent errors in the same 100 | [rule](docs/regex_baseline_rule.md) |
+| Injection defence (code checks + source-sentence judge) | hidden-instruction attacks: 9 silent → 0 of 18 (95% upper bound 15.3%); 3 extra flags on 200 normal texts; only texts with a Matriks record (without one, only the source-sentence layer runs, not measured) | [rule](docs/layered_defence_rule.md) |
+| RAG search | right disclosure in the top 5: 20/20; at rank 1: 17/20 (15 without the reranker; the reranker was chosen on these 20 questions). The only search set measured once: 48 held-out questions, embedding only, recall@5 0.875, @1 0.667 | [rule](docs/rerank_rule.md) |
 | LangGraph agent | intended link in the top 5: 18/20 | [rule](docs/router_v2_rule.md) |
-| n8n desk e-mails | 15 saved days, 33 e-mails: 0 lost, 0 wrong desk, 0 amount leaks | [rule](docs/n8n_routing_rule.md) |
 
 <details>
 <summary>5 more measured parts</summary>
 
 | part | job | measured | rule or result |
 |---|---|---|---|
-| Code checks + injection defence | flag what is unclear or planted in the text | hidden-instruction attacks: 9 silent → 0 (texts with a Matriks record; without one, only the source-sentence layer runs, not measured) | [rule](docs/layered_defence_rule.md) |
+| n8n desk e-mails | send each desk its part of the list | 15 saved days, 33 e-mails: 0 lost, 0 wrong desk, 0 amount leaks | [rule](docs/n8n_routing_rule.md) |
 | Importance and order | ranks the morning list, with reasons | top pick right on 11/12 days (sorting by amount alone: 12/12) | [rule](docs/importance_v2_rule.md) |
 | MCP server (ours) | the agent's 5 tools for local MCP clients | output identical 10/10, +0.011 s | [rule](docs/mcp_v2_rule.md) |
 | MCP client (third-party e-mail server) | one desk e-mail on demand, after a person approves | outside addresses refused 7/7; unapproved sent 0 | [rule](docs/smtp_mcp_rule.md) |
@@ -179,31 +169,36 @@ Each test has a rule file with the measurement and the pass bar, committed befor
 
 </details>
 
-**Tried and dropped**, each by a bar written before the test: three scope guards, LLM-written answers, BM25 and hybrid search, chunking, and two other disclosure types. All results on one page: [`docs/results.md`](docs/results.md).
+**Tried and dropped**, each by a bar written before the test: three scope guards, LLM-written answers, BM25 and hybrid search, chunking, two other disclosure types, and a data-vendor record auditor (precision 6/14, bar 50%; kept only as a report tool). All results on one page: [`docs/results.md`](docs/results.md).
 
 ## Limits
-- Small test sets (100 / 48 / 20 / 18), so the bounds are wide. One person labeled all data. Held-out means new disclosures, not new companies (35 of Set C's 59 companies also appear in Set B).
-- On 50 new texts (Set D), the live pipeline sent 20-22% of disclosures to a person per reading, and 22-26% with the two-reading rule the nightly list uses: about 1 in 4 to 1 in 5, above the 15% flag bar set for the test set. No single check causes it: of run a's 11 flagged items, the model's own flag is on 5, the code checks on 4, the extraction code on 4, the source check on 2, the Matriks cross-check on 1 (reason-code groups, `currency_unclear` and `try_stated_but_currency_try` can come from the model or the code, so their producer is not known; an item can have several; counted 25 Nov from `evidence/set_d.jsonl`, descriptive only).
+- Small test sets (100 / 48 / 20 / 18), so the bounds are wide. The 95% bounds treat items as independent, but companies repeat (35 of Set C's 59 companies also appear in Set B), so the real uncertainty can be larger. One person labeled all data. Held-out means new disclosures, not new companies.
+- On 50 new texts (Set D), the live pipeline sent about 1 in 4 to 1 in 5 disclosures to a person (above the 15% bar set for the test set). No single check causes it: on run a's 11 flagged items, the reason codes point to the model's own flag (5), the code checks (4), the extraction code (4), the source check (2) and the Matriks cross-check (1); an item can have several, and two reason codes can come from the model or the code (counted 25 Nov from `evidence/set_d.jsonl`, descriptive only).
 - Ordering: sorting by amount alone did as well (12/12 top picks). The value is in reading the amount right and flagging what is unclear, not in the ranking formula.
 - One disclosure type; two more were piloted and did not pass their bars. The chat has no scope check (the guided form avoids this).
 - Search: the reranker was chosen on the same 20 questions that report its 17/20, so that number is not an independent held-out estimate.
 - The nightly list, the desk e-mails and the MCP tools do not apply analyst decisions. The panel, the guided form and the CLI agent apply the analyst's confirm or reject; decisions recorded before 29 Nov 2026 need a new decision ([how review works](docs/architecture.md#6-analyst-review-what-a-decision-changes)).
 - Questions are not always understood. A date outside the phrase table (for example a month and a year) falls back to the last 12 months, and the answer states the period it used. Qualifiers such as "large", "won" or "updated" are not applied as filters. Yes/no questions get a list, and search cannot say that no matching disclosure exists. These were observed by the author in a manual check on a copy of the real data (29 Nov 2026): no rule and no count, so they are not a benchmark.
 - An amount the system cannot read, for example a contract in several currencies, is flagged and shown as "could not be extracted"; it is never summed or guessed. The analyst can confirm or reject the reading but cannot enter an amount, so such a contract gets no size points, however large it is.
-- Analyst time saved was not measured, so no reduction in workload is claimed. The nightly job (version 1) ran on one laptop and is not running as of 30 Nov 2026; it uses one local model and no fallback model, for one analyst without a login.
+- Analyst time saved was not measured, so no reduction in workload is claimed. The nightly job (version 1) ran on one laptop, with one local model and no fallback model, for one analyst without a login.
 - The demo container was verified once in CI but is not published as an image; its accepted limits are in [`docs/demo_release.md`](docs/demo_release.md#accepted-limits).
 
 All limits: [`docs/system_card.md`](docs/system_card.md). Where I was wrong: [`docs/known_issues.md`](docs/known_issues.md).
 
 ## Post-release diagnostic (30 Nov 2026, separate from the results above)
-After the release I ran a pre-registered end-to-end diagnostic of the frozen system (`64044f7f`) on a copy of the real data. It asked three questions: does the chat keep the company and the period of a Turkish question (40 companies), does it show the disclosure a question was written for (30 targets), and how do the search scores react when that disclosure is removed (a synthetic condition). Main results: no answer to an unsupported period (for example a quarter) carried a deviation notice (0/40); a lower-case ticker lost the company in 17 of 40 questions, in 15 of them with an explicit "no ticker found" answer; two company names that start with "Kim-" triggered the detail-card rule; the date-broadening notice appeared in the panel and not in the CLI (15/15 and 0/15); when I judged a question distinguishable, the card showed the intended disclosure in 15 of 15 cases, and in the questions I judged ambiguous 5 of 15 cards showed another disclosure without a warning. Main limits: one run, small samples, questions written by me with the vendor description in view, a synthetic removal condition and no abstention threshold; the scorer codes broadened searches by the stored period (stated in the report). An independent AI reviewer checked the report three times. These numbers are not merged with [`docs/results.md`](docs/results.md). Report: [`docs/e2e_diagnostic_report.md`](docs/e2e_diagnostic_report.md); protocol, fixed before the run: [`docs/e2e_diagnostic_protocol.md`](docs/e2e_diagnostic_protocol.md).
+After the release I ran a pre-registered end-to-end diagnostic of the frozen chat path (`64044f7f`) on a copy of the real data. Protocol, fixed before the run: [`docs/e2e_diagnostic_protocol.md`](docs/e2e_diagnostic_protocol.md); report: [`docs/e2e_diagnostic_report.md`](docs/e2e_diagnostic_report.md). Of nine pre-registered hypotheses, 4 were supported, 2 undecided, 2 refuted and 1 not evaluable. These numbers are not merged with [`docs/results.md`](docs/results.md).
+
+- **Does the chat keep the company and the period of a Turkish question?** (40 companies) No answer to an unsupported period, for example a quarter, carried a deviation notice (0/40): 27 stated the default 12-month window, 11 were scored no-answer (no list) and 2 were silent. A lower-case ticker lost the company in 17/40 questions; of all 19 lost companies (V2-V4 variants), 17 were explicit "no ticker found" answers, 1 queried another company's ticker and 1 was a search without the expected company. Two company names starting with "Kim-" matched the detail-card keyword rule (14 rendered items). The date-broadening notice appeared in the panel and not in the CLI (15/15 and 0/15).
+- **Does the answer show the disclosure the question was written for?** (30 targets) In the 15 questions I judged distinguishable from the listed alternatives, the card showed the selected disclosure 15/15. In the other 15, it showed another disclosure without a warning in 5 (3 of 11 where another listed disclosure could also fit, 2 of 4 where no distinguishing question was possible); whether those alternatives were valid answers was not assessed.
+- **Do search scores react when that disclosure is removed?** (synthetic; the 15 distinguishable questions, all with the target first) Top-1 rerank scores separated present from removed (AUROC 0.973, company-block bootstrap [0.92, 1.00]); this refuted the pre-registered prediction of a weak separation. One removed case still scored 0.997, and no abstention threshold follows from this pre-selected synthetic test.
+- **Limits:** one run, small samples, questions written by me with the vendor description in view. The scorer codes the period of a broadened search by the requested period (73 records; the report adds a recount, and no verdict depends on it). The protocol, the harness and the report were written with the AI assistant, which saw only anonymised outputs; I approved each phase, wrote the questions and ran every step on the real data. An independent AI reviewer (a separate AI model, not human peer review) checked the report in three rounds.
 
 ## How this was built
-I led the project. I chose the problem and the scope with the instructor, obtained the data permission from Matriks, and decided what was adopted and what was dropped. I labeled the gold data by hand (Sets B, C and D, the disputed cases of the development Set A, whose other cases use the Matriks record as the reference, and the two pilots) and wrote the evaluation questions and the sealed attack sentences. I designed the measurement rules together with the assistant: I chose what to measure and the key choices, and approved each written rule before its run. I ran every measurement on my own machine, where the licensed data stays.
+**My part.** I led the project. I chose the problem and the scope with the instructor, obtained the data permission from Matriks, and decided what was adopted and what was dropped. I labeled the gold data by hand (Sets B, C and D, the disputed cases of the development Set A, whose other cases use the Matriks record as the reference, and the two pilots) and wrote the evaluation questions and the sealed attack sentences. I designed the measurement rules together with the assistant: I chose what to measure and the key choices, and approved each written rule before its run. I ran every measurement on my own machine, where the licensed data stays.
 
-Most of the code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests (CI on every change). By rule, the assistant worked with counts and ids only: it did not read the licensed data, the gold labels or the held-out questions, so it could not tune the system to them (the slips are recorded in [`docs/known_issues.md`](docs/known_issues.md), C3). External reviews were checked item by item against the code. Version 2 (the `kap_triage/` package, from 23 Nov) is developed the same way, with the support of an AI coding assistant, and every v2 change is merged only after I have read and approved it.
+**The AI assistant's part.** Most of the code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests (CI on every change); in version 2 (the `kap_triage/` package, from 23 Nov) every change is merged only after I have read and approved it. By rule, the assistant worked with counts and ids only: it did not read the licensed data, the gold labels or the held-out questions, so it could not tune the system to them (the slips are recorded in [`docs/known_issues.md`](docs/known_issues.md), C3). External reviews were checked item by item against the code.
 
-I designed, wrote and tested the watchlist myself ([`kap_triage/web/watchlist.py`](kap_triage/web/watchlist.py) and its panel integration): an analyst keeps the companies they cover in a local list, filters the morning list to them, and sees them at the top of the overview. The assistant gave hints and reviewed the code.
+**Code I wrote myself.** The watchlist ([`kap_triage/web/watchlist.py`](kap_triage/web/watchlist.py) and its panel integration), which I designed, wrote and tested: an analyst keeps the companies they cover in a local list, filters the morning list to them, and sees them at the top of the overview. The assistant gave hints and reviewed the code.
 
 **Skills and tools:** Python · LLM evaluation (pre-registered rules, held-out sets, 95% bounds) · local LLMs with Ollama (`gemma4:e4b`) · RAG (`turkish-e5-large` embeddings + `bge-reranker-v2-m3`) · LangGraph agent · MCP server and client · prompt-injection defence · DuckDB · FastAPI · pytest · n8n · Docker · GitHub Actions CI · launchd.
 

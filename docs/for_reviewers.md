@@ -3,7 +3,7 @@
 For a grader or a company reviewer who has not seen the project. Everything below is in the repository; no licensed data is in it (`data/` is never committed, checked over the full git history).
 
 ## Minutes 0-3: what and why
-1. Start with the [README](../README.md) for the problem, the limits of the vendor's structured record, and the test results (Set B failed, Set C passed). The walkthrough GIF shows the local analyst panel on sample data. The two dark screenshots show the Financial Overview and the SGL1 review example in the separate synthetic presentation demo.
+1. Start with the [README](../README.md) for the problem, the limits of the vendor's structured record, and the test results (Set B failed, Set C passed). The walkthrough GIF and the two dark screenshots show the isolated synthetic presentation demo (`kap_triage.demo.app:app`): the Financial Overview and the SGL1 review example, among other screens. The local analyst panel can be tried on the sample data with `python main.py panel --sample`.
 2. `docs/results.md`, first two sections: what Matriks gives vs what the system adds, and how to read the numbers (bounds, small sets, one annotator).
 
 ## Minutes 3-6: is it measured honestly?
