@@ -29,6 +29,12 @@ Every measured part of the project has a rule file (`*_rule.md`) that was commit
 | [extending.md](extending.md) | How the system would extend to other disclosure types. |
 | [public_release.md](public_release.md) | How the history in this repository was cleaned from the private development repository (history kept, internal parts removed) and checked. |
 
+## Post-release diagnostic (30 Nov 2026; not merged with `results.md`)
+| file | what it is |
+|---|---|
+| [e2e_diagnostic_protocol.md](e2e_diagnostic_protocol.md) | Pre-registered protocol of the end-to-end diagnostic of the frozen system, fixed before the run (public edition). |
+| [e2e_diagnostic_report.md](e2e_diagnostic_report.md) | Its final report: hypotheses, endpoints, deviations and limits (public edition of version 4). |
+
 ## Labeling guidelines and test-set plans
 | file | what it is |
 |---|---|
