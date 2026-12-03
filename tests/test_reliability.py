@@ -34,7 +34,7 @@ def test_full_research_report_sections_and_accessibility():
     body = rel.render_body('<nav></nav>')
     assert '<div class="research-report">' in body and '<script' not in body
     assert '<h1>Analizin Arkasında — Meraklısına</h1>' in body
-    assert '1 / 100' in body and '10–11 / 50' in body and '17 / 20' in body
+    assert '1 / 100' in body and '11–13 / 50' in body and '17 / 20' in body
 
     # All 6 section jump anchors exist and target real section IDs
     for href, label in RD.SECTION_LINKS:
@@ -230,13 +230,20 @@ def test_experiment_card_numbers_come_from_one_source():
     assert cards['cikarim']['Otomatik geçenlerde risk'] == ratio(m['silent_errors'], m['automatic'])
     assert cards['cikarim']['%95 üst sınır'] == rel.pct(rel.upper95(1, 100))
 
-    d_all = RD.SET_D_AB_RU['groups'][0]
-    assert d_all['key'] == 'all'
-    assert cards['inceleme-yuku']['İşaret, okuma A'] == ratio(d_all['a']['reviewed'], d_all['n'])
-    assert cards['inceleme-yuku']['İşaret, okuma B'] == ratio(d_all['b']['reviewed'], d_all['n'])
+    d_all = next(g for g in RD.SET_D_AB_RU['groups'] if g['key'] == 'all')
+    assert cards['inceleme-yuku']['Tek okuma (A / B)'] == (
+        f'{ratio(d_all["a"]["reviewed"], d_all["n"])} · {ratio(d_all["b"]["reviewed"], d_all["n"])}'
+    )
+    assert cards['inceleme-yuku']['Çift okuma (A / B tabanı)'] == (
+        f'{ratio(d_all["two_read_a"]["reviewed"], d_all["n"])} · '
+        f'{ratio(d_all["two_read_b"]["reviewed"], d_all["n"])}'
+    )
     summary = RD.SET_D_AB_RU['two_read_summary']
     assert cards['inceleme-yuku']['Okumalar uyuşmadı'] == summary['disagree'].replace(' ', '')
-    assert cards['inceleme-yuku']['Yeni işaret maliyeti'] == summary['new_flags_over_a'].replace(' ', '')
+    b_delta = d_all['two_read_b']['reviewed'] - d_all['b']['reviewed']
+    assert cards['inceleme-yuku']['Ek işaret · A tabanı (süre 30,9 sn)'] == (
+        f'{summary["new_flags_over_a"].replace(" ", "")} · B +{b_delta}/{d_all["n"]}'
+    )
 
     layered = RD.PROMPT_INJECTION['series'][-1]
     assert cards['guvenlik']['Sessiz saldırı, savunmasız'] == ratio(layered['before'], layered['n'])
@@ -376,3 +383,137 @@ def test_set_a_development_point_has_no_confidence_bound():
         assert set_a[3] == 'Uygulanmaz'
         assert set_b[3] == rel.pct(rel.upper95(4, 100)) and set_c[3] == rel.pct(rel.upper95(1, 100))
         assert f'4/100 · üst {rel.pct(rel.upper95(4, 100))}' in text and f'1/100 · üst {rel.pct(rel.upper95(1, 100))}' in text
+
+
+def test_set_d_headline_kpi_and_panel_tile_separate_single_and_two_read():
+    from bs4 import BeautifulSoup
+
+    d_all = attribution_report()['set_d']['all']
+    n = d_all['a']['baseline']['n']
+    a_single, b_single = d_all['a']['baseline']['reviewed'], d_all['b']['baseline']['reviewed']
+    a_two, b_two = d_all['two_read_a']['baseline']['reviewed'], d_all['two_read_b']['baseline']['reviewed']
+
+    # Component-level verification of the Set D hero KPI on both local and demo /guvenilirlik
+    for html_out in (rel.render_body(''), rel.render_demo_report()):
+        soup = BeautifulSoup(html_out, 'html.parser')
+        kpi = soup.select_one('a.rr-kpi[href="#inceleme-yuku"]')
+        assert kpi is not None
+        assert kpi.select_one('.rr-kpi-val').get_text(strip=True) == f'{a_two}–{b_two} / {n}'
+        assert kpi.select_one('.rr-kpi-lbl').get_text(strip=True) == 'inceleme işareti (çift okuma)'
+        det = kpi.select_one('.rr-kpi-det').get_text(' ', strip=True)
+        assert f'A tabanı {a_two}/{n} ({a_single}→{a_two})' in det
+        assert f'B tabanı {b_two}/{n} ({b_single}→{b_two}; %22–26)' in det
+        assert f'Tek okuma başına: A {a_single}/{n}, B {b_single}/{n} (%20–22)' in det
+
+    # Component-level verification of the /genel overview tile
+    tiles_soup = BeautifulSoup(rel.tiles_html(3), 'html.parser')
+    review_tile = next(
+        t for t in tiles_soup.select('.tile') if t.select_one('span').get_text(strip=True) == 'insana gönderildi'
+    )
+    assert review_tile.select_one('b').get_text(strip=True) == '11/100'
+    small = review_tile.select_one('small').get_text(' ', strip=True)
+    assert 'Set C (tek okuma + kod)' in small
+    assert 'tek okumada %20–22 (10–11/50)' in small
+    assert 'çift okuma kuralıyla %22–26 (11–13/50)' in small
+
+
+def test_set_d_experiment_card_facts_ab_transitions_latency_and_benefit_separation():
+    from bs4 import BeautifulSoup
+
+    demo_html = rel.render_demo_report()
+    soup = BeautifulSoup(demo_html, 'html.parser')
+    card = soup.select_one('article[aria-labelledby="exp-inceleme-yuku"]')
+    assert card is not None
+
+    facts = {
+        div.select_one('dt').get_text(strip=True): div.select_one('dd').get_text(strip=True)
+        for div in card.select('.rr-exp-facts > div')
+    }
+    assert facts == {
+        'Tek okuma (A / B)': '11/50 · 10/50',
+        'Çift okuma (A / B tabanı)': '11/50 · 13/50',
+        'Okumalar uyuşmadı': '3/50',
+        'Ek işaret · A tabanı (süre 30,9 sn)': '0/50 · B +3/50',
+    }
+
+    card_text = card.get_text(' ', strip=True)
+    assert 'yaklaşık her 4–5 bildirimden 1’i' in card_text
+    assert 'Tek okuma başına işaret: A 11/50, B 10/50 (%20–22); rastgele R’de 9/38 ve 8/38 (%21–24)' in card_text
+    assert 'A tabanı 11/50 (11→11), B tabanı 13/50 (10→13; %22–26); rastgele R’de 9/38 ve 10/38 (%24–26)' in card_text
+    assert '0/50 ek işaret yalnızca A tabanına aittir' in card_text
+    assert 'ek işaret maliyeti A tabanına aittir' not in card_text
+    assert 'süre maliyeti sıfır değildir' in card_text
+    assert 'süre maliyetinin sıfır olduğu anlamına gelmez' in card_text
+    assert 'Tek okuma (%20–22) ve çift okuma (%22–26) oranları canlı operasyon oranı değildir' in card_text
+
+    # Layer attribution Set D run A view explicitly states single reading
+    assert 'Set D · Okuma A (tek okuma, tam hat)' in rel.render_layer_attribution()
+
+    # Neither local nor demo /guvenilirlik introduces forbidden verification wording
+    for html_out in (rel.render_body(''), demo_html):
+        assert not re.search(r'(?i)doğrulanmış|doğruladı|doğrulandı', html_out)
+
+
+def test_set_d_ab_ru_selects_all_by_key_and_handles_reordered_or_missing_all():
+    from bs4 import BeautifulSoup
+
+    def strip_map(html_out):
+        soup = BeautifulSoup(html_out, 'html.parser')
+        return {
+            div.select_one('small').get_text(strip=True): div.select_one('b').get_text(strip=True)
+            for div in soup.select('.rr-stat-strip > div')
+        }
+
+    default_html = rel.render_set_d_ab_ru()
+    soup = BeautifulSoup(default_html, 'html.parser')
+    assert 'grafikler tek okuma' in soup.select_one('.rr-pill').get_text(strip=True)
+    assert strip_map(default_html)['Çift okuma işareti (A / B tabanı)'] == 'A 11→11/50 (%22,0) · B 10→13/50 (%26,0)'
+    headers = [th.get_text(strip=True) for th in soup.select('table.t thead th')]
+    assert 'A inceleme (tek)' in headers and 'B inceleme (tek)' in headers
+    body_text = soup.select_one('table.t tbody').get_text(' ', strip=True)
+    assert 'A: 11/50 (%22,0), 0/50 (error_a) · B: 13/50 (%26,0), 0/50 (error_b)' in body_text
+    assert '9/38 (%23,7)' in body_text and '10/38 (%26,3)' in body_text
+
+    # Reordered groups: R first, all last -> stat strip must still resolve key == 'all'
+    g_all, g_r, g_u = RD.SET_D_AB_RU['groups']
+    reordered = {**RD.SET_D_AB_RU, 'groups': (g_r, g_u, g_all)}
+    reordered_val = strip_map(rel.render_set_d_ab_ru(reordered))['Çift okuma işareti (A / B tabanı)']
+    assert reordered_val == 'A 11→11/50 (%22,0) · B 10→13/50 (%26,0)'
+    assert '9→9/38' not in reordered_val
+
+    # Missing 'all' group: never misattribute R or U as the overall total
+    missing_all = {**RD.SET_D_AB_RU, 'groups': (g_r, g_u)}
+    missing_val = strip_map(rel.render_set_d_ab_ru(missing_all))['Çift okuma işareti (A / B tabanı)']
+    assert missing_val == rel.MISSING_AGG
+    assert '9→9/38' not in missing_val and '2→2/12' not in missing_val
+
+    # Zero-denominator safety on synthetic 'all' group
+    zero_all = {
+        **RD.SET_D_AB_RU,
+        'groups': ({**g_all, 'n': 0, 'a': {'reviewed': 0, 'silent_errors': 0, 'flagged_errors': 0}},),
+    }
+    zero_val = strip_map(rel.render_set_d_ab_ru(zero_all))['Çift okuma işareti (A / B tabanı)']
+    assert rel.UNDEFINED in zero_val
+
+
+def test_historical_wheel_and_gif_records_not_attributed_to_post_audit_tree():
+    old_hash = 'bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c'
+    dockerfile = (ROOT / 'Dockerfile.demo').read_text(encoding='utf-8')
+    demo_release = (ROOT / 'docs' / 'demo_release.md').read_text(encoding='utf-8')
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+
+    # Pin remains untouched in Phase 2
+    assert old_hash in dockerfile
+
+    # docs/demo_release.md scopes 29 Nov verification strictly to e8305095 + old_hash
+    assert 'no wheel or container input changed' not in demo_release
+    assert 'e8305095' in demo_release and old_hash in demo_release
+    assert 'rejected by `Dockerfile.demo`' in demo_release
+    assert 'still accept the historical `e8305095` wheel artifact' in demo_release
+    assert 'source-to-wheel parity with the current tree' in demo_release
+
+    # README.md describes the GIF as historical and bounds the 29 Nov wheel/container checks
+    assert 'from the current code' not in readme
+    assert 'historical walkthrough captures' in readme
+    assert 'e8305095' in readme and old_hash in readme
+    assert 'still accepting the historical `e8305095` wheel artifact' in readme

@@ -14,9 +14,12 @@ HEADLINE_CARDS = (
         'cta': 'Çıkarım sonuçları ↓',
     },
     {
-        'value': '10–11 / 50',
-        'label': 'inceleme işareti',
-        'detail': 'Set D (n=50), aynı 50 bildirimin iki ayrı okuması. Gözlenen oran aralığı %20–22.',
+        'value': '11–13 / 50',
+        'label': 'inceleme işareti (çift okuma)',
+        'detail': (
+            'Set D (n=50), gece listesi uyuşmazlık kuralıyla A tabanı 11/50 (11→11), '
+            'B tabanı 13/50 (10→13; %22–26). Tek okuma başına: A 11/50, B 10/50 (%20–22).'
+        ),
         'href': '#inceleme-yuku',
         'cta': 'İnceleme yükü ve katmanlar ↓',
     },
@@ -674,9 +677,12 @@ SET_D_AB_RU = {
         'new_flags_over_a': '0 / 50',
         'b_silent_caught': '1 / 1',
         'note': (
-            'İki okuma arasındaki 3/50 anlaşmazlık, Okuma A üzerinde 0/50 yeni inceleme işareti ekledi; '
-            'A tabanlı birincil fayda gözlenmedi (A’da sessiz hata yok). İkincil rapor: Okuma B’deki tek sessiz '
-            'hata (1/50) anlaşmazlık bayrağıyla işaretlenirdi.'
+            'Tek okuma başına inceleme oranı %20–22 (A 11/50, B 10/50; R’de %21–24); benimsenen çift okuma '
+            'uyuşmazlık kuralıyla %22–26 (A tabanı 11→11/50, B tabanı 10→13/50; R’de 9/38 ve 10/38, %24–26). '
+            'İki okuma arasındaki 3/50 anlaşmazlık, Okuma A üzerinde 0/50 yeni inceleme işareti ekledi '
+            '(B tabanı üzerinde +3/50; süre maliyeti sıfır değildir, medyan A+B 30,9 sn). A tabanlı birincil '
+            'fayda gözlenmedi (A’da sessiz hata yok). İkincil rapor: Okuma B’deki tek sessiz hata (1/50) '
+            'anlaşmazlık bayrağıyla işaretlenirdi.'
         ),
     },
     'groups': (
@@ -893,14 +899,14 @@ EXPERIMENT_CARDS = (
         ),
         'decision_tone': 'warn',
         'analyst': (
-            'Set D’de yaklaşık her 5 bildirimden 1’i insan kontrolüne ayrıldı. Bu bir deney ölçümüdür; '
-            'canlı operasyondaki oran ölçülmedi.'
+            'Set D’de yaklaşık her 4–5 bildirimden 1’i insan kontrolüne ayrıldı (tek okumada %20–22, '
+            'gece listesi çift okuma kuralıyla %22–26). Bu bir deney ölçümüdür; canlı operasyondaki oran ölçülmedi.'
         ),
         'facts': (
-            ('İşaret, okuma A', '11/50'),
-            ('İşaret, okuma B', '10/50'),
+            ('Tek okuma (A / B)', '11/50 · 10/50'),
+            ('Çift okuma (A / B tabanı)', '11/50 · 13/50'),
             ('Okumalar uyuşmadı', '3/50'),
-            ('Yeni işaret maliyeti', '0/50'),
+            ('Ek işaret · A tabanı (süre 30,9 sn)', '0/50 · B +3/50'),
         ),
         'why': (
             'Her işaret analist zamanı demektir. Soru: tüm katmanlar ve ikinci okuma ile canlı hat yeni '
@@ -934,12 +940,15 @@ EXPERIMENT_CARDS = (
             'A üzerinde en fazla 3/50 yeni işaret, yakalanan ≥ kaçırılan ve medyan süre ≤ 60 sn.'
         ),
         'result': (
-            'İşaret A 11/50, B 10/50 (%20–22); rastgele R’de 9/38 ve 8/38. Uyuşmazlık 3/50; A üzerinde yeni '
-            'işaret 0/50 (maliyet). Önceden kayıtlı birincil fayda ölçüsü (A okuması tabanlı) gözlenmedi: A’da '
-            'sessiz hata yoktu (yakalanan 0, kaçırılan 0); kural bu durumda “Set D’de fayda gözlenmedi” yazar. '
-            'Medyan A+B 30,9 sn. Maliyet eşikleri aşılmadığı için çift okuma yalnız gece listesine alındı; bu '
-            'karar fayda kanıtı değildir. Ayrı ikincil rapor (B okuması tabanlı, birincil ölçünün yerine geçmez): '
-            'B’nin tek sessiz hatası (1/50) iki okuma uyuşmadığı için işaretlenirdi (1/1).'
+            'Tek okuma başına işaret: A 11/50, B 10/50 (%20–22); rastgele R’de 9/38 ve 8/38 (%21–24). '
+            'Gece listesinde benimsenen çift okuma uyuşmazlık kuralıyla işaret: A tabanı 11/50 (11→11), '
+            'B tabanı 13/50 (10→13; %22–26); rastgele R’de 9/38 ve 10/38 (%24–26). Uyuşmazlık 3/50; A üzerinde '
+            'yeni inceleme işareti 0/50 (B tabanı üzerinde +3/50; 0/50 ek işaret yalnızca A tabanına aittir, süre '
+            'maliyeti sıfır değildir). Önceden kayıtlı birincil fayda ölçüsü (A okuması tabanlı) gözlenmedi: '
+            'A’da sessiz hata yoktu (yakalanan 0, kaçırılan 0); kural bu durumda “Set D’de fayda gözlenmedi” '
+            'yazar. Medyan A+B 30,9 sn. Maliyet eşikleri aşılmadığı için çift okuma yalnız gece listesine '
+            'alındı; bu karar fayda kanıtı değildir. Ayrı ikincil rapor (B okuması tabanlı, birincil ölçünün '
+            'yerine geçmez): B’nin tek sessiz hatası (1/50) iki okuma uyuşmadığı için işaretlenirdi (1/1).'
         ),
         'uncertainty': (
             'Üst sınırlar yalnız rastgele R’de gösterilir: A 0/38 (%7,6), B 1/38 (%11,9). A ve B aynı 50 '
@@ -948,14 +957,19 @@ EXPERIMENT_CARDS = (
             'durumunda da sağlanır; bu yüzden eşiğin sağlanması fayda gözlemi sayılmaz.'
         ),
         'can': (
-            'Bu örneklemde tüm katmanlarla işaret oranının %20–22 olduğu ve bunun Set C için konan %15 çıtasının '
-            'üzerinde kaldığı; ikinci okumanın ek işaret maliyeti getirmediği.'
+            'Bu örneklemde tüm katmanlarla işaret oranının tek okuma başına %20–22 (A 11/50, B 10/50), '
+            'benimsenen çift okuma uyuşmazlık kuralıyla %22–26 (A tabanı 11→11/50, B tabanı 10→13/50) olduğu '
+            've her iki görünümün de Set C için konan %15 çıtasının üzerinde kaldığı; Okuma A tabanında '
+            'ikinci okumanın ek inceleme işareti getirmediği (0/50; B tabanında +3/50 ve süre maliyeti '
+            'sıfır değildir, medyan A+B 30,9 sn).'
         ),
         'cannot': (
             'İkinci okumanın sessiz hata yakaladığı, bu deneyin önceden kayıtlı birincil ölçüsüyle gösterilmedi. '
-            '%20–22 canlı operasyon oranı değildir. Katman payları geriye dönük, gözlemsel gerekçe kodu '
-            'analizidir; nedensel deney değildir. Çift okuma, modelin iki kez tekrarladığı yanlış okumayı '
-            'yakalayamaz. Set C ve Set D farklı sistemler ve farklı setlerdir; oranları birleştirilmez.'
+            'Tek okuma (%20–22) ve çift okuma (%22–26) oranları canlı operasyon oranı değildir; A tabanında '
+            '0/50 ek işaret, ikinci okumanın süre maliyetinin sıfır olduğu anlamına gelmez. Katman payları '
+            'geriye dönük, gözlemsel gerekçe kodu analizidir; nedensel deney değildir. Çift okuma, modelin iki '
+            'kez tekrarladığı yanlış okumayı yakalayamaz. Set C ve Set D farklı sistemler ve farklı setlerdir; '
+            'oranları birleştirilmez.'
         ),
     },
     {

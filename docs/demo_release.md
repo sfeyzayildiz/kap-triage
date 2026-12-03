@@ -50,12 +50,12 @@ Every response, including errors, carries a strict Content-Security-Policy (no s
   SOURCE_DATE_EPOCH=1795894003 python deploy/demo/build.py --out-dir <dir>
   ```
 
-  On macOS (Apple zlib 1.2.12) and Linux (zlib 1.3), both with umask 022 and setuptools 84.2.1, the result had sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`, the value pinned in `Dockerfile.demo`. Other environments can give other bytes (limit 3 below).
+  At commit `e8305095`, on macOS (Apple zlib 1.2.12) and Linux (zlib 1.3), both with umask 022 and setuptools 84.2.1, the result had sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`, which remains pinned in `Dockerfile.demo` until the final post-audit wheel rebuild (Phase 5). Because post-audit edits modify `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` (both in the wheel allowlist), a wheel rebuilt from the current source tree produces a different hash and is rejected by `Dockerfile.demo`, whereas `Dockerfile.demo` would still accept the historical `e8305095` wheel artifact (`bec4761f...`) if supplied; the existing pin therefore does not imply source-to-wheel parity with the current tree. Other environments can also give other bytes (limit 3 below).
 - `Dockerfile.demo` builds for `linux/amd64` only. It needs the wheel in the build context and the Linux dependency wheels as a named build context, `wheelhouse`. It installs both with the network switched off, checks the wheel hash first, and runs as user `10001:10001` with Uvicorn's access log and proxy headers off.
 - No container image is published. Whoever hosts the demo builds the image.
 
 ## Verification record (29 Nov 2026)
-One GitHub Actions run on `ubuntu-24.04` with Python 3.12.6, at commit `e8305095`. Later commits change only test dependencies, test comments and documentation; no wheel or container input changed.
+Historical record strictly for commit `e8305095` and wheel sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`: one GitHub Actions run on `ubuntu-24.04` with Python 3.12.6. Post-audit edits to `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` change wheel inputs, so the wheel and container checks below do **not** cover builds from the current tree. Wheel rebuild, new `Dockerfile.demo` pin and container re-verification are deferred to Phase 5 (final regression).
 - **Wheel:** rebuilt on Linux (zlib 1.3) with the same sha256 as the pin, and the same file list as the local macOS builds.
 - **Image:** linux/amd64. On top of the base image it adds exactly one layer, and every file in that layer is under `/opt/demo`. The installed packages are exactly the wheelhouse plus the demo wheel.
 - **Fail-closed start:** 4/4 incomplete configurations were refused (no `PORT`, no Host allowlist, no origins, an HTTP origin).
