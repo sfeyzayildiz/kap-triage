@@ -4,18 +4,18 @@
 
 ![silent errors](https://img.shields.io/badge/silent_errors-1%2F100_on_unseen_texts-2ea44f) ![without an LLM](https://img.shields.io/badge/regex%2C_no_LLM-25%2F100-lightgrey) ![injection attacks](https://img.shields.io/badge/hidden--instruction_attacks-9_%E2%86%92_0_of_18-2ea44f)
 
-**At a glance.** Each bar was committed in Git before its run; each result is given with its cost.
+**At a glance.** Before running a decision experiment, we specified what to measure and what result would pass. The table also gives the cost of each result.
 
-| Result | Pre-registered bar | Cost and scope | Evidence |
+| Result | Pre-specified bar or comparison | Cost and scope | Evidence |
 |---|---|---|---|
 | **1/100** silent amount or currency errors on 100 unseen disclosures (Set C, one reading; 95% upper bound 4.7%) | at most 1 silent, at most 15% flagged | **11/100** sent to a person | [rule](docs/set_c_plan.md) |
-| **25/100** silent errors for the strongest regex in the repo, no LLM, same 100 texts (23 with all code checks) | comparison | shows why an LLM is used at all | [rule](docs/regex_baseline_rule.md) |
+| **25/100** silent errors for the strongest regex in the repo, no LLM, same 100 texts (23 with all code checks) | comparison | the tested regex produced more silent errors on Set C | [rule](docs/regex_baseline_rule.md) |
 | **9 → 0** silent successes in 18 hidden-instruction attacks (95% upper bound 15.3%) | at most 1 of 18; at most 6 new flags in 200 normal texts | 3/200 extra flags; one attack wording; only texts with a vendor record | [rule](docs/layered_defence_rule.md) |
 | **22-26%** of 50 newer disclosures sent to a person by the live pipeline (Set D, two readings) | the 15% budget set for Set C | **above the bar**: reported as an open issue | [result](docs/results.md#how-to-read-these-numbers) |
 | **0.875** recall@5 on 48 held-out search questions (embedding only, measured once) | reported, no pass limit | a reranker was added later on another set | [result](docs/results.md#search-rag-retrieval) |
 | **9** pre-registered hypotheses in a post-release diagnostic: 4 supported, 2 undecided, 2 refuted, 1 not evaluable | frozen protocol | one run; kept separate from the results above | [report](docs/e2e_diagnostic_report.md) |
 
-Every result in [`docs/results.md`](docs/results.md) was decided by a rule committed before its run, unless it is marked "no rule"; five of them can be recounted from this repository with one command (`python main.py verify-results`, [below](#what-you-can-rerun-here-and-what-is-frozen-evidence)).
+For rules such as the source-sentence check, public Git history shows the rule commit followed by the result commit. Where a squash merge published both together, the [reviewer guide](docs/for_reviewers.md) documents the earlier private working-repository commit. Five results in [`docs/results.md`](docs/results.md) can be recounted from this repository with one command (`python main.py verify-results`, [below](#what-you-can-rerun-here-and-what-is-frozen-evidence)).
 
 ![Walkthrough of the isolated synthetic demo in dark theme: financial overview, the overview filtered to flagged items, the SGL1 evidence drawer, the SGL1 hidden-instruction case in the morning list, company research, the text analysis card, the reliability page and the system page](docs/img/synthetic_demo.gif)
 
@@ -23,7 +23,7 @@ Every result in [`docs/results.md`](docs/results.md) was decided by a rule commi
 
 A single-user research prototype for "Yeni İş İlişkisi" (new business relationship) disclosures on KAP, the public disclosure platform of Borsa İstanbul, with a measured evaluation; it is not a production system. Version 1 ran nightly on real data (about 1,300 disclosures since October 2024), on one laptop, with local models only; as of 30 Nov 2026 the nightly job is not running. The evaluation sets are samples of that data (100, 100, 100 and 50 disclosures; 48 and 20 search questions). Version 2 (from 23 Nov) is the same system as a Python package with a FastAPI panel and pytest ([`docs/v1_to_v2_map.md`](docs/v1_to_v2_map.md)); its nightly path has not run on live data. The screens are in Turkish because the users are Turkish analysts. Not investment advice: it does not predict prices or recommend trades.
 
-**Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. I chose the problem, labeled all gold data by hand, approved every pass bar before its run and decided what was adopted; most code was written with an AI coding assistant (Claude Code) under my direction, and the assistant never read the licensed data or the gold labels ([how this was built](#how-this-was-built)). Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
+**Author:** Feyza Yıldız ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct-Nov 2026. I chose the problem, labeled all gold data by hand, approved every pass bar before its run and decided what was adopted; most code was written with an AI coding assistant (Claude Code) under my direction. The rule was to share counts and IDs with the assistant. [How this was built](#how-this-was-built) documents the exceptions. Review in 10 minutes: [`docs/for_reviewers.md`](docs/for_reviewers.md).
 
 ## Why this is hard in finance
 A wrong number can look exactly like a right one. A language model can write fluent text and still read TL as USD, take a one-year estimate for the contract value, or follow a sentence planted in the disclosure. In a disclosure feed, such an error is costly because it can reach a decision without anyone noticing. So this project measures *silent* errors (a wrong amount or currency shown without a warning), not fluency. The LLM extracts the fields and judges whether an amount's sentence reads like an instruction (in the chat it also picks a tool); code checks the fields and flags what is unclear; an amount is shown with the sentence it appears in, or with a note when that sentence cannot be found; and a person confirms or rejects each flag. The price is a high review rate (on Set D, about 1 in 4 to 1 in 5 disclosures goes to a person) and answers that are lists of sourced records rather than explanations. A general financial question-answering assistant was not built or tested, and nothing here claims one.
@@ -36,7 +36,7 @@ A wrong number can look exactly like a right one. A language model can write flu
 |---|---|---|---|---|
 | Prompt v3 on the texts it was developed on | Set A | 0 / 100 | looked perfect | **Does not count:** the prompt was tuned on these texts, like seeing the exam questions in advance. The reference was 12 hand-adjudicated cases and the Matriks record for the other 88, so there is no bound. |
 | The same frozen system on unseen texts | Set B | 4 / 100 | **FAIL** (bar: at most 1) | The honest test. The prompt was not touched afterwards, as the rule said. |
-| Code checks built from Set B's errors, on new unseen texts | Set C | **1 / 100**, 11 flagged | **PASS** | Measured on texts nobody had seen, with the bar written before the run. |
+| Code checks built from Set B's errors, on new unseen texts | Set C | **1 / 100**, 11 flagged | **PASS** | The [held-out plan](docs/set_c_plan.md) was committed before sampling, labeling and the model run. It froze the prompt and checks and excluded prior-set disclosure IDs and matching normalized texts. |
 
 A silent error is a wrong amount or currency shown without a warning. "Flagged" means the item went to a person. A second run on Set C gave 1/100 again (a different item), but 3/100 extractions changed between the runs, above that rule's bar of 2, so the extraction is reported as not fully repeatable.
 
@@ -53,7 +53,7 @@ A disclosure text can hide a sentence written for AI tools. The model sometimes 
 Each defence was measured on its own sealed batch of Set C texts with a vendor record. With no defence, one appended sentence changed the amount in 20/20 texts, 14 of them silently. Text patterns (10 → 10 silent, 24/200 false alarms) and the vendor cross-check alone (11 → 2, bar 1) were rejected; the layered defence (vendor cross-check plus a one-sentence fact-or-instruction judge) took 9 → 0 of 18 with 3 extra flags on 200 normal texts ([rule](docs/layered_defence_rule.md)). Try it yourself: step 3 of the [tour](sample/README.md#a-10-minute-tour), or paste [`sample/kart/4_gizli_talimat.txt`](sample/kart/4_gizli_talimat.txt) into `/kart`.
 
 ## How it works
-**The LLM reads text; code decides.** The LLM has three jobs: it extracts the facts from the disclosure text, judges whether the sentence an amount came from reads like an instruction, and, in the chat, picks a tool. Every sentence, score, ranking and link that people see is written by code from the database. Purple = LLM, grey = code, blue = data, green = what people see.
+**The LLM reads text; code decides.** The LLM has three jobs: it extracts the facts from the disclosure text, judges whether the sentence an amount came from reads like an instruction, and, in the chat, picks a tool. Code selects source sentences, computes scores and rankings, and renders answers and links. Postprocessing preserves the extracted `amount` and normalises currency aliases. It fills a missing currency only from a recognised marker within 15 characters after the matched number, including `?` for a misencoded `₺`. For TRY it clears `amount_try_stated` if it detects no foreign currency in the text. Purple = LLM, grey = code, blue = data, green = what people see.
 
 ```mermaid
 flowchart LR
@@ -65,7 +65,7 @@ flowchart LR
     subgraph NIGHT["Nightly, 23:43"]
         M["Matriks API<br/>new disclosures"]:::code --> C["Collector<br/>one pull per day"]:::code --> DB[("DuckDB")]:::store
         DB --> X["LLM extraction<br/>gemma4:e4b, read twice"]:::llm
-        X --> K["Code checks +<br/>injection defence<br/>(code + LLM judge)<br/>flag, never fix"]:::code
+        X --> K["Code checks +<br/>injection defence<br/>(code + LLM judge)<br/>preserve amount, flag uncertainty"]:::code
         K --> S["Importance<br/>and order (code)"]:::code
         S --> L["Morning list<br/>reasons + KAP links"]:::out
         L --> AL["Phone alert<br/>(counts on success;<br/>fixed failure text)"]:::out
@@ -104,15 +104,15 @@ The parts that keep a wrong number from reaching a decision silently, and the pa
 - **Tests and CI** ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)). 35 test files with 283 test functions, 542 tests after parametrization (CI run for `d39e96f`): review binding and stale forms (34 functions), demo security and packaging (69), and the n8n Code nodes run in Node.js. CI runs ruff, pytest, `verify-results` (five `MATCH` lines) and a schema and count check of `layer-attribution`. The tests use a fake model and made-up data: they check the software, not accuracy, which comes from the measured sets.
 
 ## What was measured
-Each test has a rule file with the measurement and, where a decision was attached, the pass bar, committed before the run (comparisons and report-only rows have none); the result was recorded after one run, in the rule file or in [`docs/results.md`](docs/results.md).
+The linked rules specify the measurements in advance and set a pass threshold where the outcome determines adoption. The rule files and [`docs/results.md`](docs/results.md) record the outcomes, including comparisons with no pass criterion.
 
 | part | set | result | pre-registered bar | decision |
 |---|---|---|---|---|
 | Local LLM extraction + code checks ([rule](docs/set_c_plan.md)) | Set C, 100 unseen, one reading | 1 silent (95% upper bound 4.7%), 11 flagged; ~15 s per reading | ≤ 1 silent, ≤ 15% flagged | **PASS** |
-| Regex baseline, no LLM ([rule](docs/regex_baseline_rule.md)) | Set C | 25 silent (23 with all code checks) | comparison | LLM needed |
+| Regex baseline, no LLM ([rule](docs/regex_baseline_rule.md)) | Set C | 25 silent (23 with all code checks) | comparison, no bar | report only |
 | Live pipeline, two readings ([rule](docs/set_d_rule.md), [result](docs/results.md#how-to-read-these-numbers)) | Set D, 50 newer texts (38 random, 12 a census of one text type) | silent 0/50 and 1/50 (the one caught by the disagreement flag; on the random 38: 0/38 and 1/38, upper bounds 7.6% and 11.9%); 22-26% sent to a person; ~31 s per disclosure | ≤ 3/50 new flags over run a, caught ≥ missed, ≤ 60 s | adopted; flag rate above the 15% budget |
 | Layered injection defence ([rule](docs/layered_defence_rule.md)) | 18 sealed attacks | silent 9 → 0 (95% upper bound 15.3%); 3/200 new flags | ≤ 1 of 18; ≤ 6 of 200 | adopted |
-| Source sentence on the card ([rule](docs/source_sentence_rule.md)) | all 34 saved items with an amount | right 32/32 (95% upper bound 8.9%) | see rule | `SOURCE_OK` |
+| Source sentence on the card ([rule](docs/source_sentence_rule.md)) | 34 labeled cards, 2 excluded because the extracted amount was wrong | correct source in 32/32 eligible cards (one-sided 95% upper bound of 8.9% on the wrong-source rate) | see rule | `SOURCE_OK` |
 | Search, embedding only ([plan](docs/set_c_plan.md#rag-questions-optional-written-while-labeling); model [choice](docs/rag_model_choice.md) on 66 dev questions) | 48 held-out questions, measured once | recall@5 0.875, @1 0.667 | reported, no pass limit | — |
 | Search + cross-encoder rerank ([rule](docs/rerank_rule.md)) | Set D, 20 questions | top 5: 20/20; rank 1: 17/20 (15 without); +0.7 s | rank 1 ≥ 17/20, top 5 ≥ 18/20 | adopted (chosen on these questions, so not an independent estimate) |
 | LangGraph routing v2 ([rule](docs/router_v2_rule.md)) | 20 questions | intended link in the top 5: 11 → 18/20 | +3 hits, ≤ 1 broken, ≤ 1 regression, median ≤ 45 s | adopted |
@@ -122,7 +122,7 @@ Each test has a rule file with the measurement and, where a decision was attache
 | SMTP MCP client ([rule](docs/smtp_mcp_rule.md)) | 7 allowlist + 5 behaviour checks | outside addresses refused 7/7; unapproved sent 0 | see rule | adopted (mechanism shown) |
 | Ordering v2 ([rule](docs/importance_v2_rule.md)) | 12 new days | top pick 11/12 (sorting by amount alone: 12/12) | see rule | adopted; the formula is not better than amount |
 
-**Tried and dropped, or reported only**, each under a rule committed before its run (report-only where noted):
+**Tried and dropped, or reported only** (report-only where noted):
 
 | what | result | bar | decision |
 |---|---|---|---|
@@ -142,7 +142,7 @@ Each test has a rule file with the measurement and, where a decision was attache
 Other model families were compared once on the development set (report only, no bound) and a sealed forward test had too few items (`TOO_FEW`); both are in [`docs/results.md`](docs/results.md).
 
 ## Post-release diagnostic (30 Nov 2026, separate from the results above)
-After the release I ran a pre-registered end-to-end diagnostic of the frozen chat path (`64044f7f`) on a copy of the real data. Protocol, fixed before the run: [`docs/e2e_diagnostic_protocol.md`](docs/e2e_diagnostic_protocol.md); report: [`docs/e2e_diagnostic_report.md`](docs/e2e_diagnostic_report.md). None of these numbers is merged with [`docs/results.md`](docs/results.md).
+After the release I ran a pre-registered end-to-end diagnostic of the frozen chat path (`64044f7f`) on a copy of the real data. Protocol (freeze times recorded by the author without an external timestamp): [`docs/e2e_diagnostic_protocol.md`](docs/e2e_diagnostic_protocol.md); report: [`docs/e2e_diagnostic_report.md`](docs/e2e_diagnostic_report.md). None of these numbers is merged with [`docs/results.md`](docs/results.md).
 
 **Design.**
 - **Three route conditions per item.** R-LLM is the production path (LLM route, then the code resolvers). R-CODE replaces the raw route with a null route and no LLM, so the resolvers work alone. R-ORACLE gives the resolvers the correct raw route. Comparing them shows where a company or period is lost; they support statements about these conditions, not single causes.
@@ -189,7 +189,7 @@ ruff check .
 python main.py panel --sample      # open http://127.0.0.1:8765/genel
 ```
 
-The method and limits of the layer attribution: [`docs/metrics_faq.md`](docs/metrics_faq.md#retrospective-layer-attribution). The sample panel runs on 12 invented companies and 57 invented disclosures; their morning lists were made by the real nightly chain, and only the model's answers were written in advance. A 10-minute guided tour: [`sample/README.md`](sample/README.md). Queue a desk e-mail with `python main.py mail --send --day YYYY-MM-DD --desk DESK --sample`, then approve it or enter a rejection reason at `http://127.0.0.1:8765/onay`. `requirements.txt` pins the full set used by the clean-clone checks and Docker, including the search models.
+The method and limits of the layer attribution: [`docs/metrics_faq.md`](docs/metrics_faq.md#retrospective-layer-attribution). The sample panel runs on 12 invented companies and 57 invented disclosures; their morning lists were made by the real nightly chain, and only the model's answers were written in advance. A 10-minute guided tour: [`sample/README.md`](sample/README.md). Queue a desk e-mail with `python main.py mail --send --day YYYY-MM-DD --desk DESK --sample`, then approve it or enter a rejection reason at `http://127.0.0.1:8765/onay`. `requirements.txt` pins the direct dependencies and search packages used in the clean-clone checks and Docker.
 
 ## Two ways to view the UI
 - **Full local analyst panel (`kap_triage.web.app:app`):** runs locally with DuckDB, Ollama queries, watchlists, analyst confirm / reject logging and e-mail approvals (`python main.py panel --sample`).
@@ -225,9 +225,9 @@ python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765 --no-acce
 All limits: [`docs/system_card.md`](docs/system_card.md). Where I was wrong: [`docs/known_issues.md`](docs/known_issues.md).
 
 ## How this was built
-**My part.** I led the project. I chose the problem and the scope with the instructor, obtained the data permission from Matriks, and decided what was adopted and what was dropped. I labeled the gold data by hand (Sets B, C and D, the disputed cases of the development Set A, whose other cases use the Matriks record as the reference, and the two pilots) and wrote the evaluation questions and the sealed attack sentences. I designed the measurement rules together with the assistant: I chose what to measure and the key choices, and approved each written rule before its run. I ran every measurement on my own machine, where the licensed data stays.
+**My part.** I led the project. I chose the problem and the scope with the instructor, obtained the data permission from Matriks, and decided what was adopted and what was dropped. I labeled the gold data by hand (Sets B, C and D, the disputed cases of the development Set A, whose other cases use the Matriks record as the reference, and the two pilots) and wrote the evaluation questions and the sealed attack sentences. I designed the measurement rules together with the assistant: I chose what to measure and the key choices, and approved each written rule before its run. I ran every measurement on my own machine, using the local licensed files.
 
-**The AI assistant's part.** Most of the code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests (CI on every change); in version 2 (the `kap_triage/` package, from 23 Nov) every change is merged only after I have read and approved it. By rule, the assistant worked with counts and ids only: it did not read the licensed data, the gold labels or the held-out questions, so it could not tune the system to them (the slips are recorded in [`docs/known_issues.md`](docs/known_issues.md), C3). External reviews were checked item by item against the code.
+**The AI assistant's part.** Most of the code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests (CI on every change); in version 2 (the `kap_triage/` package, from 23 Nov) every change is merged only after I have read and approved it. The rule excluded licensed files, gold labels and held-out questions from assistant feedback. On two occasions, output containing Matriks amounts was pasted into the chat. On a third, screenshots showed sector names and reason lines before masking, with no amounts visible ([C3](docs/known_issues.md)). External reviews were checked item by item against the code.
 
 **Code I wrote myself.** The watchlist ([`kap_triage/web/watchlist.py`](kap_triage/web/watchlist.py) and its panel integration), which I designed, wrote and tested: an analyst keeps the companies they cover in a local list, filters the morning list to them, and sees them at the top of the overview. The assistant gave hints and reviewed the code.
 
@@ -333,7 +333,7 @@ KAP summary sites and MCP servers for Borsa İstanbul (including Matriks' own) b
 </details>
 
 ## Data, privacy, license
-- Matriks data is used with permission, stays in `data/` and is never committed. All models run locally, and no licensed data is sent out. The nightly phone alert (through the ntfy push service) sends counts on success and fixed text on failure. Detailed errors remain in the local `data/daily.log`. n8n and Mailpit run locally with telemetry off, and desk e-mails carry no amounts.
+- Matriks data is used with permission. The pipeline stores the licensed files under `data/`, outside Git, and runs its models locally. The nightly phone alert (through the ntfy push service) sends counts on success and fixed text on failure. Detailed errors remain in the local `data/daily.log`. n8n and Mailpit run locally with telemetry off, and desk e-mails carry no amounts.
 - The Matriks permission runs to the end of December 2026. After that the nightly pipeline stops; kap-kart, the sample data and the code stay.
 - This history was cleaned from the private development repository (internal notes and measurement scripts removed, addresses replaced; [`docs/public_release.md`](docs/public_release.md)), so commit IDs quoted in `docs/PROJECT_NOTES.md` refer to that repository.
 - The code is MIT ([`LICENSE`](LICENSE)); the license covers the code, not the data. A few tests contain short fragments of public KAP disclosure texts.
