@@ -58,7 +58,7 @@ Any move, deletion, restore, or `data/` symlink retarget MUST follow this sequen
    ```
    .venv/bin/python main.py db-maintenance on
    ```
-   If this exits non-zero reporting an external PID, stop that process before touching the database.
+   Every call probes again, including a retry while the marker already exists. If it exits non-zero reporting an external PID, stop that process and run `on` again; no option overrides an identified writer. If it reports that the probe was **inconclusive** (DuckDB could not open the file for another reason, for example a damaged database, or gave an error this code does not recognise), check that nothing has the file open (`lsof data/kap.duckdb`); only when the database itself is damaged and no process holds it, run `.venv/bin/python main.py db-maintenance on --allow-unprobed`, which proceeds with a warning.
 4. Move, restore, or retarget `kap.duckdb` or the `data/` symlink. If retargeting to a new folder, fully prepare the new folder (database present and verified) before switching the link.
 5. Check the database state:
    ```
@@ -143,6 +143,13 @@ Then rebuild the clusters with k = number of sectors (`python -m kap_triage.assi
 
 Finished one-off procedures (prod archive refresh, 10 Nov; capital-increase and stake pilots, 18-19 Nov; the forward-test scoring on 24 Nov) are recorded in `docs/PROJECT_NOTES.md` and the rule files; their scripts are in the development repository, not here ([`v1_to_v2_map.md`](v1_to_v2_map.md)).
 
+## Search index
+The nightly morning stage updates `data/rag_index.npz` (only new or changed texts are embedded). After a night that built no list (PARTIAL, FAILED, SKIPPED) or after a restore, search lags until the next good night; to catch up at once (job paused, panel stopped):
+```
+.venv/bin/python main.py index --build
+```
+The index does not record the embedding model, and it is written in place: never change the model without deleting the index first, and do not run a build while the panel serves searches (known_issues, pre-release audit findings).
+
 ## Daily use
 ```
 .venv/bin/python main.py panel               # http://127.0.0.1:8765 = chat, /genel = overview, /days = morning lists; Ctrl+C to stop
@@ -165,7 +172,7 @@ cp data/gold_set_c.jsonl data/rag_questions*.jsonl ~/kap-backups/
 
 ## Post-audit deployment checklist
 
-Run these steps in order when landing `fix/post-audit-corrections` onto the production deploy clone:
+Run these steps in order when landing `fix/post-audit-corrections` onto the production deploy clone. Passing them shows that the updated collection and database code works on the real installation; it does **not** make version 2 ready for live analyst use. The items marked *before live use* in [`known_issues.md`](known_issues.md#pre-release-audit-findings-6-dec-2026) (currency consistency, binding saved readings to their source text) are still open.
 
 1. **Confirm Linux CI green before merging:** check `.github/workflows/tests.yml` on the PR and verify `ruff check .`, `pytest -q`, `python main.py verify-results` (`5 MATCH`), and the `layer-attribution` schema/count assertion (`set_c=100, set_d all=50 (R=38, U=12)`) all exit `0`.
 2. **Update the deploy clone after merging to `main` and re-verify offline checks there:**
@@ -191,7 +198,7 @@ Run these steps in order when landing `fix/post-audit-corrections` onto the prod
    .venv/bin/python main.py nightly
    ```
    Check the alert status, `data/daily.log`, and `data/pull_log.txt` for expected single-pull recording.
-6. **Resume the nightly launchd job alone on the next morning:**
+6. **Resume the nightly launchd job alone on the next morning, only with the owner's explicit approval** (the morning list it builds is not yet cleared for live analyst use; see above):
    ```
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.feyza.kap-daily.plist
    ```

@@ -544,15 +544,19 @@ def check(path=None):
 
 # --- Maintenance CLI helpers ---
 
+# Exit 0: opened read-only, so no other process holds DuckDB's write lock. Exit 4: a recognised lock conflict
+# (stderr carries DuckDB's message with the holder's PID). Exit 5, or any other outcome: inconclusive.
 _PROBE_LOCK_SCRIPT = """
-import re, sys, duckdb
+import re, sys
 try:
+    import duckdb
     duckdb.connect(sys.argv[1], read_only=True).close()
-except duckdb.IOException as exc:
+except Exception as exc:
     msg = str(exc)
+    print(msg, file=sys.stderr)
     if re.match(r'^IO Error: Could not set lock on file ".*": Conflicting lock is held', msg, re.DOTALL):
-        print(msg, file=sys.stderr)
         sys.exit(4)
+    sys.exit(5)
 """
 
 
@@ -570,23 +574,41 @@ def _format_lock_holder(message):
     return f'{first} (PID {pid}: {detail})' if detail else first
 
 
+PROBE_CLEAR, PROBE_WRITER, PROBE_INCONCLUSIVE = 'clear', 'writer', 'inconclusive'
+
+
 def _probe_external_writer(canonical):
-    """Probe with a child read-only connect for any non-cooperating writer holding DuckDB's lock."""
+    """(state, detail) from a child read-only connect: is a non-cooperating writer holding DuckDB's lock?
+
+    clear: the child opened the database read-only (or there is no file to hold). writer: DuckDB reported a
+    lock conflict; detail names the holder. inconclusive: any other error, a timeout or a crash, so the
+    absence of a writer is not established (for example a damaged file, or a lock message this code does
+    not recognise)."""
     if not os.path.exists(canonical):
-        return None
-    result = subprocess.run(
-        [sys.executable, '-B', '-c', _PROBE_LOCK_SCRIPT, canonical],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
+        return PROBE_CLEAR, ''
+    try:
+        result = subprocess.run(
+            [sys.executable, '-B', '-c', _PROBE_LOCK_SCRIPT, canonical],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return PROBE_INCONCLUSIVE, f'probe did not run to completion ({type(exc).__name__})'
+    if result.returncode == 0:
+        return PROBE_CLEAR, ''
     if result.returncode == 4:
-        return _format_lock_holder(result.stderr.strip())
-    return None
+        return PROBE_WRITER, _format_lock_holder(result.stderr.strip())
+    first = (result.stderr.strip().splitlines() or [f'exit status {result.returncode}'])[0]
+    return PROBE_INCONCLUSIVE, first[:300]
 
 
-def maintenance_on(path=None, wait=120.0, reason='manual'):
-    """Enable maintenance mode for path's canonical folder. Returns (exit_code, message)."""
+def maintenance_on(path=None, wait=120.0, reason='manual', allow_unprobed=False):
+    """Enable maintenance mode for path's canonical folder. Returns (exit_code, message).
+
+    Every call, including a retry while the marker already exists, probes for a non-cooperating writer.
+    A positively identified writer always fails (no option overrides it). An inconclusive probe fails unless
+    allow_unprobed is set: the escape hatch for restoring a database DuckDB itself cannot open."""
     target = path or default_path()
     canonical = os.path.realpath(target)
     directory = os.path.dirname(canonical) or '.'
@@ -605,34 +627,46 @@ def maintenance_on(path=None, wait=120.0, reason='manual'):
                 if time.monotonic() >= deadline:
                     return 1, f'timed out after {wait:g}s waiting for cooperating writers to finish ({coord})'
                 time.sleep(0.05)
+        head = None
         try:
             mfd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
-            return 0, f'maintenance already on: {marker} ({_read_marker(marker)})'
-        try:
-            stamp = datetime.now().astimezone().isoformat(timespec='seconds')
-            line = f'{stamp} pid={os.getpid()} reason={reason}\n'
-            os.write(mfd, line.encode('utf-8'))
-            os.fsync(mfd)
-        finally:
-            os.close(mfd)
-        _fsync_dir(directory)
+            head = f'maintenance already on: {marker} ({_read_marker(marker)})'
+        else:
+            try:
+                stamp = datetime.now().astimezone().isoformat(timespec='seconds')
+                line = f'{stamp} pid={os.getpid()} reason={reason}\n'
+                os.write(mfd, line.encode('utf-8'))
+                os.fsync(mfd)
+            finally:
+                os.close(mfd)
+            _fsync_dir(directory)
     finally:
         os.close(fd)
 
-    holder = _probe_external_writer(canonical)
-    if holder is not None:
+    head = head or f'maintenance on: {marker}'
+    state, detail = _probe_external_writer(canonical)
+    if state == PROBE_WRITER:
         return (
             1,
             f'maintenance marker kept at {marker}, but an external writer holds the database lock: '
-            f'{holder}; stop it before changing the database',
+            f'{detail}; stop it before changing the database (no option overrides this)',
         )
-    return (
-        0,
-        f'maintenance on: {marker}\n'
-        f'Safe to move, restore, or retarget {canonical}.\n'
-        'When finished, run: python main.py init-db --check && python main.py db-maintenance off',
-    )
+    done = 'When finished, run: python main.py init-db --check && python main.py db-maintenance off'
+    if state == PROBE_INCONCLUSIVE:
+        if not allow_unprobed:
+            return (
+                1,
+                f'maintenance marker kept at {marker}, but the external-writer probe was inconclusive: {detail}\n'
+                f'Make sure no process has {canonical} open (for example: lsof "{canonical}"). Only if the database '
+                'itself is damaged and nothing holds it, re-run with --allow-unprobed.',
+            )
+        return (
+            0,
+            f'{head}\nWARNING: the external-writer probe was inconclusive ({detail}); continuing only because '
+            f'--allow-unprobed was given. Confirm that no process has {canonical} open before changing it.\n{done}',
+        )
+    return 0, f'{head}\nSafe to move, restore, or retarget {canonical}.\n{done}'
 
 
 def maintenance_off(path=None, previous=None):
@@ -719,12 +753,20 @@ def run_maintenance(argv=None):
     ap.add_argument('--wait', type=float, default=120.0, help='seconds to wait for active writers (default: 120)')
     ap.add_argument('--reason', default='manual', help='reason recorded in the maintenance marker (for "on")')
     ap.add_argument('--previous', default=None, help='old folder or database path to also clear after a retarget')
+    ap.add_argument(
+        '--allow-unprobed',
+        action='store_true',
+        help='"on" only: continue when the external-writer probe is inconclusive (for example a damaged database); '
+        'never overrides an identified writer',
+    )
     args = ap.parse_args(argv)
     if args.wait < 0:
         ap.error('--wait must be >= 0')
+    if args.allow_unprobed and args.action != 'on':
+        ap.error('--allow-unprobed applies to "on" only')
     path = default_path()
     if args.action == 'on':
-        code, text = maintenance_on(path, wait=args.wait, reason=args.reason)
+        code, text = maintenance_on(path, wait=args.wait, reason=args.reason, allow_unprobed=args.allow_unprobed)
     elif args.action == 'off':
         code, text = maintenance_off(path, previous=args.previous)
     else:

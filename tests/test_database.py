@@ -956,6 +956,118 @@ with duckdb.connect(sys.argv[1], read_only=False):
         assert child.returncode == 0, stderr
 
 
+def test_maintenance_on_retry_reprobes_and_override_cannot_bypass_identified_writer(tmp_path, monkeypatch, capsys):
+    """Regression: a retry while the marker exists must probe again, not report success."""
+    path = tmp_path / 'kap.duckdb'
+    database.init_db(str(path))
+    marker = Path(database.maintenance_path(os.path.realpath(str(path))))
+    script = """
+import sys
+import duckdb
+
+with duckdb.connect(sys.argv[1], read_only=False):
+    print('ready', flush=True)
+    sys.stdin.read()
+"""
+    with ExitStack() as cleanup:
+        child = subprocess.Popen(
+            child_args(script, path),
+            **child_options(tmp_path),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        cleanup.callback(reap_child, child)
+        ready, _, _ = select.select([child.stdout], [], [], PROCESS_TIMEOUT)
+        assert ready, 'non-cooperating writer child did not acquire lock'
+        assert child.stdout.readline().strip() == 'ready'
+
+        first = database.maintenance_on(str(path), wait=1.0)
+        retry = database.maintenance_on(str(path), wait=1.0)
+        forced = database.maintenance_on(str(path), wait=1.0, allow_unprobed=True)
+        for code, msg in (first, retry, forced):
+            assert code == 1, msg
+            assert f'PID {child.pid}' in msg
+            assert 'no option overrides this' in msg
+            assert 'Safe to move' not in msg
+        assert marker.exists()
+        monkeypatch.setattr(database, 'default_path', lambda: str(path))
+        assert database.run_maintenance(['on', '--wait', '1', '--allow-unprobed']) == 1
+        assert 'no option overrides this' in capsys.readouterr().err
+
+        _, stderr = child.communicate(input='', timeout=PROCESS_TIMEOUT)
+        assert child.returncode == 0, stderr
+
+    code, msg = database.maintenance_on(str(path), wait=1.0)
+    assert code == 0, msg
+    assert 'already on' in msg and 'Safe to move' in msg
+
+
+def _fake_probe_run(returncode=None, stderr='', raises=None):
+    real_run = subprocess.run
+
+    def fake_run(args, *a, **kw):
+        if isinstance(args, list) and database._PROBE_LOCK_SCRIPT in args:
+            if raises is not None:
+                raise raises
+            return subprocess.CompletedProcess(args, returncode, stdout='', stderr=stderr)
+        return real_run(args, *a, **kw)
+
+    return fake_run
+
+
+@pytest.mark.parametrize(
+    'fake',
+    [
+        dict(returncode=5, stderr='IO Error: Conflicting lock (new wording this code does not recognise)'),
+        dict(returncode=1, stderr='Traceback (most recent call last):'),
+        dict(raises=subprocess.TimeoutExpired(cmd='probe', timeout=20)),
+    ],
+    ids=['unrecognised-error', 'crash', 'timeout'],
+)
+def test_maintenance_on_inconclusive_probe_refuses_unless_override(tmp_path, monkeypatch, fake):
+    path = tmp_path / 'kap.duckdb'
+    database.init_db(str(path))
+    marker = Path(database.maintenance_path(os.path.realpath(str(path))))
+    monkeypatch.setattr(database.subprocess, 'run', _fake_probe_run(**fake))
+
+    code, msg = database.maintenance_on(str(path), wait=1.0)
+    assert code == 1, msg
+    assert 'probe was inconclusive' in msg and '--allow-unprobed' in msg
+    assert 'Safe to move' not in msg
+    assert marker.exists()  # the marker stays: cooperating writers remain blocked
+
+    code, msg = database.maintenance_on(str(path), wait=1.0)  # a plain retry still refuses
+    assert code == 1, msg
+
+    code, msg = database.maintenance_on(str(path), wait=1.0, allow_unprobed=True)
+    assert code == 0, msg
+    assert 'WARNING' in msg and 'inconclusive' in msg and 'Safe to move' not in msg
+
+
+def test_probe_reports_damaged_database_as_inconclusive_not_clear(tmp_path):
+    damaged = tmp_path / 'kap.duckdb'
+    damaged.write_bytes(b'not a duckdb database' * 64)
+    state, detail = database._probe_external_writer(str(damaged))
+    assert state == database.PROBE_INCONCLUSIVE, (state, detail)
+    assert detail
+
+    healthy = tmp_path / 'ok' / 'kap.duckdb'
+    healthy.parent.mkdir()
+    database.init_db(str(healthy))
+    assert database._probe_external_writer(str(healthy)) == (database.PROBE_CLEAR, '')
+    assert database._probe_external_writer(str(tmp_path / 'absent.duckdb')) == (database.PROBE_CLEAR, '')
+
+
+def test_maintenance_cli_allow_unprobed_only_with_on(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(database, 'default_path', lambda: str(tmp_path / 'kap.duckdb'))
+    for action in ('off', 'status'):
+        with pytest.raises(SystemExit) as caught:
+            database.run_maintenance([action, '--allow-unprobed'])
+        assert caught.value.code == 2
+        assert '--allow-unprobed applies to "on" only' in capsys.readouterr().err
+
+
 def test_maintenance_off_status_check_and_init_db_under_maintenance(tmp_path, monkeypatch):
     real_dir = tmp_path / 'real'
     real_dir.mkdir()

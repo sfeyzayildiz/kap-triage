@@ -37,8 +37,9 @@ PIPELINE_LAYERS = (
         'inputs': 'Açık init-db kurulumu, toplama (OK) bildirimleri, fiyat serileri, analist kararları, onay kuyruğu',
         'outputs': 'Yerel dosya sistemi üzerinde yalıtılmış veritabanları, *.wal.guard-* ve ekleme-tabanlı günlükler',
         'boundary': (
-            'Eksik dosya açılışla oluşturulmaz (yalnız init-db); yazarlar inode/durum doğrular, db-maintenance bakım '
-            'koordinasyonu zorunludur; ham veri imajlara gömülmez.'
+            'Kullanılabilir veritabanını yalnız init-db oluşturur (açılış sırasında kaybolan dosya yerine DuckDB’nin '
+            'oluşturabileceği boş dosya algılanır, kullanılmaz, silinmez); yazarlar inode/durum doğrular; db-maintenance '
+            'bakım koordinasyonu zorunludur ve her çağrıda dış yazıcıyı yoklar; ham veri imajlara gömülmez.'
         ),
     },
     {
@@ -349,7 +350,14 @@ VERIFICATION_LEDGER = (
         'commit': 'fix/post-audit-corrections (817a39b sonrası)',
         'scope': 'macOS 2 özdeş derleme + linux/amd64 eşleşme (739623d3…) + kök-dışı Linux ruff/pytest/verify-results + linux/amd64 demo (4/4 red, 47/47 HTTP)',
         'result': 'PASS (sentetik)',
-        'freshness': 'Sentetik fixture’larla doğrulanmıştır; GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
+        'freshness': 'Tarihsel: aşağıdaki satır daha yeni bir doğrulamadır.',
+    },
+    {
+        'check': 'Yayın öncesi bağımsız denetim düzeltmesi: db-maintenance yeniden yoklama + regresyon testleri (6 Ara)',
+        'commit': 'fix/post-audit-corrections (e82789a sonrası)',
+        'scope': 'macOS ve kök-dışı Linux (uid=1000, Node 22) ruff check . + pytest -q + verify-results (5 MATCH) + layer-attribution',
+        'result': 'PASS (sentetik)',
+        'freshness': 'Yayın, v2’nin canlı kullanıma hazır olduğunu göstermez; GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
     },
 )
 
