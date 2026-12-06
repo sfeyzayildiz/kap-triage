@@ -87,13 +87,11 @@ flowchart TB
         H -- yes --> SM["SMTP MCP server"]:::code --> IN
         H -- no --> NO["nothing is sent"]:::out
     end
-    DB --> X
-    DB --> IDX
-    DB --> T
-    L --> P
-    L --> DL
-    L --> OD
-    T --> MS
+    DATA -- "texts + vendor records" --> NIGHT
+    DATA -- "all past disclosures" --> ANYTIME
+    NIGHT -- "morning list + flags" --> ANYTIME
+    NIGHT -- "day's list for the desks" --> INTEG
+    ANYTIME -- "same tools over MCP" --> INTEG
 ```
 
 Purple = LLM, grey = code, blue = data, green = what people see. Each block is described below with its key decision, its evidence and its status.
