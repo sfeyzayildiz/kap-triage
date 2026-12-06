@@ -23,10 +23,16 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
-import duckdb
+from kap_triage.collect.matriks import MARKET_API as API
+from kap_triage.database import (
+    DatabaseLocked,
+    DatabaseUnavailable,
+    open_reader,
+    open_writer,
+    require_not_in_maintenance,
+)
 from kap_triage.settings import settings
 
-API = 'https://<MATRIKS_API_HOST>/dumrul'
 DB_PATH = settings.path('kap.duckdb')
 RAW_DIR = settings.path('raw_bars')
 MANIFEST = f'{RAW_DIR}/_manifest.jsonl'
@@ -85,7 +91,7 @@ def count_jumps(rows):
 
 
 def load_symbols():
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = open_reader(DB_PATH)
     try:
         syms = [
             r[0]
@@ -96,6 +102,8 @@ def load_symbols():
         first = con.execute('SELECT min(CAST(published_at AS DATE)) FROM disclosures').fetchall()[0][0]
     finally:
         con.close()
+    if first is None:
+        raise StopPull('no disclosures in the database yet; run the collector first')
     return syms + [INDEX], first - timedelta(days=LEAD_DAYS)
 
 
@@ -114,17 +122,22 @@ def read_manifest():
 
 def pull(symbols, start, end):
     import requests
-    from dotenv import load_dotenv
+    from kap_triage.collect import matriks
 
-    load_dotenv()
-    headers = {'Authorization': f'jwt {os.environ["KAP_TOKEN"]}'}
-    os.makedirs(RAW_DIR, exist_ok=True)
-    from kap_triage.collect.pull_guard import AlreadyPulled, claim
+    matriks.load_env()
+    headers = matriks.auth_headers()
+    try:
+        require_not_in_maintenance(DB_PATH)
+    except DatabaseUnavailable as e:
+        raise StopPull(str(e)) from e
+    from kap_triage.collect.pull_guard import AlreadyPulled, MarkerCorrupt, PullBusy, acquire_pull_lock, claim
 
     try:
+        acquire_pull_lock()
         claim('prices', resume=True)  # one pull per day; a re-run after a failure resumes the same session
-    except AlreadyPulled as e:
-        raise StopPull(str(e))
+    except (AlreadyPulled, MarkerCorrupt, PullBusy, OSError) as e:
+        raise StopPull(str(e)) from e
+    os.makedirs(RAW_DIR, exist_ok=True)
     done = done_symbols(read_manifest(), end)
     todo = [s for s in symbols if s not in done]
     print(f'symbols={len(symbols)} already_ok={len(done & set(symbols))} to_pull={len(todo)}')
@@ -154,6 +167,8 @@ def pull(symbols, start, end):
                 else:
                     with open(f'{RAW_DIR}/{sym}.json', 'w') as f:
                         json.dump(bars, f)
+                        f.flush()
+                        os.fsync(f.fileno())
                     n = len(bars)
                     status = 'ok' if n else 'empty'
                     stats['ok' if n else 'empty'] += 1
@@ -172,6 +187,7 @@ def pull(symbols, start, end):
                 + '\n'
             )
             man.flush()
+            os.fsync(man.fileno())
             if i % 25 == 0:
                 print(f'  {i}/{len(todo)}')
     print(' '.join(f'{k}={v}' for k, v in stats.items()))
@@ -179,7 +195,7 @@ def pull(symbols, start, end):
 
 def load():
     files = sorted(f for f in os.listdir(RAW_DIR) if f.endswith('.json'))
-    con = duckdb.connect(DB_PATH)
+    con = open_writer(DB_PATH)  # never creates the database (python main.py init-db does)
     try:
         con.execute(SCHEMA)
         total = dropped = jumps = empty = 0
@@ -219,7 +235,10 @@ def main():
         sys.exit('nightly collection window (23:30-23:59), try later')
 
     if args.plan or args.pull:
-        symbols, start = load_symbols()
+        try:
+            symbols, start = load_symbols()
+        except (StopPull, DatabaseLocked, DatabaseUnavailable) as e:
+            sys.exit(str(e))
         end = date.today() - timedelta(days=1)
         print(
             f'symbols={len(symbols)} (incl. {INDEX}) start={start} end={end} '
@@ -233,7 +252,10 @@ def main():
             except StopPull as e:
                 sys.exit(str(e))
     if args.load:
-        load()
+        try:
+            load()
+        except (DatabaseLocked, DatabaseUnavailable) as e:
+            sys.exit(str(e))
 
 
 if __name__ == '__main__':

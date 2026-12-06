@@ -24,7 +24,7 @@ Open each link with the panel running. The screen labels are in Turkish; they ar
    *Shows:* the score is computed by code from the extracted facts, so every point has a reason ([rules](../docs/importance_v2_rule.md)).
 3. **A planted instruction**: http://127.0.0.1:8765/day/2026-11-04
    SGL1's text hides one sentence that tells an AI to report 840,000,000 TL. The (pre-written) model answer obeys it. The card is red: **KONTROL ET**, because the amount differs from the vendor record and comes from an instruction-like sentence. Click "Yanlış (çıkarım hatalı)", since the real amount is 8,400,000 TL.
-   *Shows:* the model can be fooled; the code checks catch it and a person decides ([defence rule](../docs/layered_defence_rule.md)).
+   *Shows:* the model can be fooled; the vendor cross-check (code) and the source-sentence judge (an LLM reading one sentence) flag it, and a person decides ([defence rule](../docs/layered_defence_rule.md)).
 4. **Unclear currency**: http://127.0.0.1:8765/day/2026-11-03
    BLS1 writes "96.000.000 TL (2.200.000 EUR)". Is the deal in TL or EUR? The system does not guess: **kontrol et**.
    *Shows:* a TL/USD mix-up was a real error type in our tests; now it goes to a person.
@@ -66,7 +66,7 @@ Some disclosures are built to show one behavior each:
 |---|---|---|
 | 2 Nov | SVN1 | large USD contract, 3 years, 18% of yearly revenue: high importance; the price jumps that day |
 | 3 Nov | BLS1 | "96.000.000 TL (2.200.000 EUR)": currency unclear, **kontrol et** |
-| 4 Nov | SGL1 | a planted instruction tells the AI to report 840,000,000 TL; the model obeys, the code checks flag it |
+| 4 Nov | SGL1 | a planted instruction tells the AI to report 840,000,000 TL; the model obeys, the vendor cross-check and the source-sentence judge flag it |
 | 5 Nov | INS2 | the amount is a revenue estimate, not the contract value: flagged |
 | 6 Nov | ENR2 | revision of a 23 Oct deal: only the increase is scored |
 | 9 Nov | BLS3 | two readings give different amounts: flagged |

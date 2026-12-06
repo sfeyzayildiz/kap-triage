@@ -28,7 +28,8 @@ TILES = [
     (
         '11/100',
         'insana gönderildi',
-        'test seti (Set C, kod kontrolleri); canlı hatta tüm katmanlarla yaklaşık %20-22 (Set D)',
+        'Set C (tek okuma + kod); Set D tüm katmanlarla tek okumada %20–22 (10–11/50), '
+        'çift okuma kuralıyla %22–26 (11–13/50)',
     ),
     ('0/18', 'sessiz saldırı', 'gizli talimat cümlesi, katmanlı savunma ile'),
     (
@@ -920,7 +921,7 @@ def render_layer_attribution(data=None, num='08'):
         'unattributed review',
     )
     visual = (
-        _layer_view_html('Set D · Okuma A (tam hat)', data['set_d_all_a'], set_d_order)
+        _layer_view_html('Set D · Okuma A (tek okuma, tam hat)', data['set_d_all_a'], set_d_order)
         + _layer_view_html('Set C · Seviye 2 (tek okuma + kod)', data['set_c'], set_c_order)
     )
 
@@ -1028,8 +1029,22 @@ def render_set_d_ab_ru(data=None, num='09'):
     data = data or RD.SET_D_AB_RU
     panels = ''.join(_set_d_panel_svg(g) for g in data['groups'])
     tr = data['two_read_summary']
+    g_all = next((g for g in data['groups'] if g.get('key') == 'all'), None)
+    if g_all is not None:
+        n_all = g_all['n']
+        a_single, b_single = g_all['a']['reviewed'], g_all['b']['reviewed']
+        two_a_rev, two_b_rev = g_all['two_read_a']['reviewed'], g_all['two_read_b']['reviewed']
+        two_a_pct = pct(two_a_rev / n_all) if n_all else UNDEFINED
+        two_b_pct = pct(two_b_rev / n_all) if n_all else UNDEFINED
+        two_read_val = (
+            f'A {a_single}→{two_a_rev}/{n_all} ({two_a_pct}) · '
+            f'B {b_single}→{two_b_rev}/{n_all} ({two_b_pct})'
+        )
+    else:
+        two_read_val = MISSING_AGG
     strip = (
         '<div class="rr-stat-strip">'
+        f'<div><small>Çift okuma işareti (A / B tabanı)</small><b>{e(two_read_val)}</b></div>'
         f'<div><small>A / B anlaşmazlık</small><b>{e(tr["disagree"])}</b></div>'
         f'<div><small>Okuma A üzerine yeni işaret</small><b>{e(tr["new_flags_over_a"])}</b></div>'
         f'<div><small>İkincil rapor: B tabanlı yakalama</small><b>{e(tr["b_silent_caught"])}</b></div>'
@@ -1040,26 +1055,39 @@ def render_set_d_ab_ru(data=None, num='09'):
         n = g['n']
         ub_a = pct(upper95(g['a']['silent_errors'], n)) if g['show_bounds'] else 'Uygulanmaz'
         ub_b = pct(upper95(g['b']['silent_errors'], n)) if g['show_bounds'] else 'Uygulanmaz'
+        a_pct = pct(g['a']['reviewed'] / n) if n else UNDEFINED
+        b_pct = pct(g['b']['reviewed'] / n) if n else UNDEFINED
+        ta_pct = pct(g['two_read_a']['reviewed'] / n) if n else UNDEFINED
+        tb_pct = pct(g['two_read_b']['reviewed'] / n) if n else UNDEFINED
         rows.append(
             (
                 g['title'],
-                f'{g["a"]["reviewed"]}/{n} ({pct(g["a"]["reviewed"] / n)})',
+                f'{g["a"]["reviewed"]}/{n} ({a_pct})',
                 f'{g["a"]["silent_errors"]}/{n} (üst: {ub_a})',
-                f'{g["b"]["reviewed"]}/{n} ({pct(g["b"]["reviewed"] / n)})',
+                f'{g["b"]["reviewed"]}/{n} ({b_pct})',
                 f'{g["b"]["silent_errors"]}/{n} (üst: {ub_b})',
-                f'A: {g["two_read_a"]["reviewed"]}/{n}, {g["two_read_a"]["silent_errors"]}/{n} (error_a) · '
-                f'B: {g["two_read_b"]["reviewed"]}/{n}, {g["two_read_b"]["silent_errors"]}/{n} (error_b)',
+                f'A: {g["two_read_a"]["reviewed"]}/{n} ({ta_pct}), '
+                f'{g["two_read_a"]["silent_errors"]}/{n} (error_a) · '
+                f'B: {g["two_read_b"]["reviewed"]}/{n} ({tb_pct}), '
+                f'{g["two_read_b"]["silent_errors"]}/{n} (error_b)',
             )
         )
     details = table(
-        ('Alt grup', 'A inceleme', 'A sessiz hata', 'B inceleme', 'B sessiz hata', 'Çift okuma (korunan hata etiketi)'),
+        (
+            'Alt grup',
+            'A inceleme (tek)',
+            'A sessiz hata',
+            'B inceleme (tek)',
+            'B sessiz hata',
+            'Çift okuma (korunan hata etiketi)',
+        ),
         rows,
         extra_html=f'<p class="rr-note">{e(tr["note"])} İki okuma 100 bağımsız gözlem gibi birleştirilmez.</p>',
     )
     return _card_shell(
         num,
         'Set D · A/B okumaları ve R/U alt grupları',
-        'Tümü n=50 · R n=38 · U n=12 · aynı ölçek (0–%30)',
+        'Tümü n=50 · R n=38 · U n=12 · grafikler tek okuma (0–%30)',
         f'<div class="rr-grid3">{panels}</div>{strip}',
         data['limitation'],
         f'Tek taraflı %95 üst sınırlar yalnız rastgele R grubunda · U için genelleme yapılmaz · Kaynak: {data["source"]}',

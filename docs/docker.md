@@ -20,7 +20,7 @@ With `docker-compose.yml` the port is published on `127.0.0.1` only, like the Ma
 On Linux hosts, the container runs as the non-root `app` user (UID `1000` in this image). Ensure the bind-mounted `./data` directory is writable by UID `1000` (or match ownership / container user) so the panel can read `data/` and append to `data/review_log.jsonl`.
 
 ## n8n and Mailpit (desk e-mails)
-The same compose file starts `n8n` (`127.0.0.1:5678`, telemetry, version checks, templates and personalization off) and `mailpit` (local SMTP + web inbox, `127.0.0.1:8025`, version check off). n8n reaches the panel as `http://panel:8765` and Mailpit as `mailpit:1025` inside the Docker network; only the two UIs are published, on `127.0.0.1`. One-time import and the measured check: `docs/n8n_guide.md`; rule and result: `docs/n8n_routing_rule.md`.
+The same compose file starts `n8n` (`127.0.0.1:5678`, telemetry, version checks, templates and personalization off) and `mailpit` (web inbox `127.0.0.1:8025` and local SMTP `127.0.0.1:1025` for `smtp-mcp`, version check off). n8n reaches the panel as `http://panel:8765` and Mailpit as `mailpit:1025` inside the Docker network; all published ports bind to `127.0.0.1` only. One-time import and the measured check: `docs/n8n_guide.md`; rule and result: `docs/n8n_routing_rule.md`.
 
 ## Other commands in the same image
 ```
@@ -31,7 +31,7 @@ docker compose run --rm panel python main.py panel --stats
 The image holds the package, `main.py`, `docs/`, the five public frozen JSONL files in `evidence/` (`set_c.jsonl`, `regex_set_c.jsonl`, `set_d.jsonl`, `injection_set_c.jsonl`, `rag_set_d.jsonl` — used by `verify-results` and `layer-attribution`), and `sample/` (the kap-kart examples); private data and the test suite stay outside (`pytest` runs locally and in CI).
 
 ## Not in Docker (on purpose)
-- **Nightly collection** stays on the Mac (launchd, `~/projects/kap-deploy`): Matriks allows one pull per day, and `pull_guard` counts pulls per machine. Running collection from a container as well would risk a second pull.
+- **Nightly collection** stays on the Mac (launchd, `~/projects/kap-deploy`): Matriks allows one pull per day, and `pull_guard` enforces this via `pull.lock` and `last_pull.txt` (`docs/runbook.md` also documents `init-db` and `db-maintenance` coordination). Running collection from a container as well would risk a second pull.
 - **Collection window:** do not use the panel between 23:40 and 23:50, the same rule as on the Mac (the nightly job writes to the same DuckDB file).
 
 ## How a company would run it

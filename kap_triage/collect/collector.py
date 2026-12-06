@@ -12,7 +12,6 @@ Usage:
 from zoneinfo import ZoneInfo
 import argparse
 import json
-import os
 import re
 import sys
 import time
@@ -23,19 +22,21 @@ from math import isfinite
 from urllib.parse import urlsplit
 import duckdb
 import requests
-from dotenv import load_dotenv
 from bs4 import BeautifulSoup
 
-from kap_triage.collect.pull_guard import AlreadyPulled, claim
+from kap_triage.collect import matriks
+from kap_triage.collect.matriks import token
+from kap_triage.collect.pull_guard import AlreadyPulled, MarkerCorrupt, PullBusy, acquire_pull_lock, claim
+from kap_triage.database import DatabaseLocked, DatabaseUnavailable, open_writer_identity, require_identity
 from kap_triage.settings import settings
 
 
 # --- Matriks collection ---------------------------------------------------------
 
 # new_business comes from prod (probe v2, 2026-11-05: same deals, newer revenue periods);
-# news is not tested on prod yet, so it stays on apitest
-NB_API = os.environ.get('MATRIKS_NB_API', 'https://<MATRIKS_API_HOST>/dumrul')
-NEWS_API = os.environ.get('MATRIKS_NEWS_API', 'https://<MATRIKS_API_HOST>/dumrul')
+# news is not tested on prod yet, so it stays on apitest. Both settings live in matriks.py and are read after
+# .env is loaded, so a run by hand and a run from nightly.py use the same URLs; main() checks them before claim().
+matriks.load_env()
 DB_PATH = settings.path('kap.duckdb')
 SCHEMA_PATH = str(Path(__file__).with_name('schema.sql'))
 MIN_INTERVAL = 1.1
@@ -43,7 +44,6 @@ MAX_TRIES = 5
 PAGE_SIZE = 100
 SEARCH_COUNT = 2000
 
-load_dotenv()
 KAP_LINK = re.compile(r'https?://www\.kap\.org\.tr/Bildirim/\d+')
 HEADLINE_SYM = re.compile(r'KAP:\s*([A-Z0-9]+)')
 
@@ -54,19 +54,16 @@ class CollectionStatus(IntEnum):
     PARTIAL = 3
 
 
-# This exit code is reserved for a lock failure before claim() and any vendor request.
+# Reserved pre-pull exit codes before claim() and any vendor request:
+# - PRE_PULL_LOCK (4): DuckDB lock contention (kap_triage.database.DatabaseLocked); nightly retries.
+# - PULL_BUSY (5): another pull already holds pull.lock (pull_guard.PullBusy); nightly fails without retry.
+# A missing, unreadable, uninitialized, maintenance, or corrupt-marker error is FAILED, also before claim().
 PRE_PULL_LOCK = 4
+PULL_BUSY = 5
 
 
-def token():
-    """The Matriks token from .env, read when a request is made: importing this module needs no token."""
-    value = os.environ.get('KAP_TOKEN')
-    if not value:
-        raise RuntimeError('KAP_TOKEN is missing: put it in .env (never commit it)')
-    return value
-
-
-def get(path, params, base=NEWS_API):
+def get(path, params, base=None):
+    base = base or matriks.news_api()
     wait = MIN_INTERVAL
     for attempt in range(1, MAX_TRIES + 1):
         time.sleep(wait)
@@ -115,7 +112,8 @@ def finite_number(value):
         return False
 
 
-def fetch_new_business(con, s, e, base=NB_API):
+def fetch_new_business(con, s, e, base=None):
+    base = base or matriks.nb_api()
     rows = get('v1/new-business-api', {'start': s.isoformat(), 'end': e.isoformat()}, base=base)
     if not isinstance(rows, list):
         raise ValueError('Invalid new_business response')
@@ -315,17 +313,38 @@ def main():
         parser.error('--start must be on or before --end')
 
     try:
-        con = duckdb.connect(DB_PATH)
-    except duckdb.IOException as exc:
-        if 'could not set lock' not in str(exc).lower():
-            raise
+        matriks.collector_hosts()  # both base URLs and the token usable, before the database and the day's claim
+        matriks.token()
+    except (matriks.ConfigError, RuntimeError) as exc:
+        print(exc, file=sys.stderr)
+        return CollectionStatus.FAILED
+    try:
+        con, held = open_writer_identity(DB_PATH)  # never creates the database (python main.py init-db does)
+    except DatabaseLocked as exc:
         print(exc, file=sys.stderr)
         return PRE_PULL_LOCK
+    except DatabaseUnavailable as exc:
+        print(exc, file=sys.stderr)
+        return CollectionStatus.FAILED
     with con:
-        con.execute(Path(SCHEMA_PATH).read_text(encoding='utf-8'))
         try:
-            claim('collector')  # after the DB lock, right before the first request
-        except AlreadyPulled as exc:
+            require_identity(held)  # no DDL if the path already changed right after open
+            con.execute(Path(SCHEMA_PATH).read_text(encoding='utf-8'))  # tables exist; adds missing indexes only
+            require_identity(held)  # still the file this connection holds, right before the claim
+        except DatabaseUnavailable as exc:
+            print(exc, file=sys.stderr)
+            return CollectionStatus.FAILED
+        try:
+            acquire_pull_lock()  # after DuckDB writer/coord locks, right before claim(); held until exit
+        except PullBusy as exc:
+            print(exc, file=sys.stderr)
+            return PULL_BUSY
+        try:
+            claim('collector')  # after the DB lock and pull lock, right before the first request
+        except PullBusy as exc:
+            print(exc, file=sys.stderr)
+            return PULL_BUSY
+        except (AlreadyPulled, MarkerCorrupt, OSError) as exc:
             print(exc, file=sys.stderr)
             return CollectionStatus.FAILED
 

@@ -24,6 +24,13 @@ import time
 from datetime import datetime
 
 from kap_triage.collect.prices import API, DB_PATH, decode, in_collection_window
+from kap_triage.database import (
+    DatabaseLocked,
+    DatabaseUnavailable,
+    open_reader,
+    open_writer,
+    require_not_in_maintenance,
+)
 from kap_triage.settings import settings
 
 RAW_DIR = settings.path('raw_meta')
@@ -82,15 +89,21 @@ def disclosure_symbols():
 
 def pull():
     import requests
-    from dotenv import load_dotenv
+    from kap_triage.collect import matriks
 
-    load_dotenv()
-    headers = {'Authorization': f'jwt {os.environ["KAP_TOKEN"]}'}
-    from kap_triage.collect.pull_guard import AlreadyPulled, claim
+    matriks.load_env()
+    headers = matriks.auth_headers()
+    from kap_triage.collect.pull_guard import AlreadyPulled, MarkerCorrupt, PullBusy, acquire_pull_lock, claim
 
     try:
+        require_not_in_maintenance(DB_PATH)
+        open_reader(DB_PATH).close()  # the database must be there before the day's claim (as for --load)
+    except (DatabaseLocked, DatabaseUnavailable) as e:
+        sys.exit(str(e))
+    try:
+        acquire_pull_lock()
         claim('sectors', after=('prices',))  # one pull per day; sectors follow the price pull in the same session
-    except AlreadyPulled as e:
+    except (AlreadyPulled, MarkerCorrupt, PullBusy, OSError) as e:
         sys.exit(str(e))
     os.makedirs(RAW_DIR, exist_ok=True)
     for name, (path, params) in REQUESTS.items():
@@ -105,14 +118,12 @@ def pull():
 
 
 def load():
-    import duckdb
-
     with open(f'{RAW_DIR}/symbols.json', encoding='utf-8') as f:
         symbols = json.load(f)
     with open(f'{RAW_DIR}/sectors.json', encoding='utf-8') as f:
         sectors = json.load(f)
     rows, counts = sector_rows(symbols, sectors, disclosure_symbols())
-    con = duckdb.connect(DB_PATH)
+    con = open_writer(DB_PATH)  # never creates the database (python main.py init-db does)
     try:
         con.execute(SCHEMA)
         if rows:
@@ -143,7 +154,10 @@ def main():
             sys.exit('add --yes to pull; do it in the same session as the price refresh')
         pull()
     if args.load:
-        load()
+        try:
+            load()
+        except (DatabaseLocked, DatabaseUnavailable) as e:
+            sys.exit(str(e))
 
 
 if __name__ == '__main__':

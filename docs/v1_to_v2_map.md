@@ -48,3 +48,5 @@ The rule files and `PROJECT_NOTES.md` are a record of what was measured, so they
 | `kap_kart_check.py`, `kap_kart_leak_scan.py`, `desk_route_check.py` | checks for version 1 release steps; they stay in the development repository |
 | `prompts/extract_v1.txt`, `extract_v2.txt`, `extract_v4.txt` | earlier prompt versions; only v3 is live |
 | switches that were off in production: scope guards v1-v3, card quantities, TCMB rate fill, foreign-counterparty and related-party points | measured and not adopted; the rule files keep the results |
+
+**Added in version 2 (`main.py` commands and modules):** `kap_triage/database.py` (`python main.py init-db`, `python main.py db-maintenance`), `kap_triage/collect/matriks.py`, `kap_triage/review_state.py`, `kap_triage/analysis/evidence.py` (`verify-results`, `layer-attribution`), `kap_triage/web/approvals.py`, `kap_triage/web/system.py` (with `system_data.py`), and `kap_triage/demo/`.

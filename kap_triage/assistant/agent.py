@@ -21,14 +21,16 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 import re
+import threading
 import time
 import warnings
 from datetime import date, datetime, timedelta
-from typing import Literal, Optional, TypedDict
+from typing import Literal, NamedTuple, Optional, TypedDict
 
 import duckdb
 from pydantic import BaseModel, ValidationError
@@ -529,8 +531,10 @@ def tool_search(state):
     ]
     lines.append('')
     lines.append(
-        'Sonuçlar anlam benzerliğine göre sıralandı. Bağımsız 20 soruluk testte doğru bildirim ilk 5 sonuçta 20/20, '
-        'ilk sırada 17/20. KAP metnini okuyarak doğrulayın.'
+        'Sonuçlar anlam benzerliğine göre sıralandı. Yeniden sıralama 20 soruluk Set D üzerinde seçildi; '
+        'aynı sette doğru bildirim ilk 5 sonuçta 20/20, ilk sırada 17/20 (bağımsız bir tahmin değil). '
+        'Yalnız gömme aramasıyla, bir kez kullanılan 48 soruda ilk 5 isabet 0,875. '
+        'KAP metnini okuyarak doğrulayın.'
     )
     answer = '\n'.join(lines) + '\n'
     return (
@@ -552,12 +556,78 @@ FIELDS_NOTE = (
 )
 EVENT_TR = {'order': 'sipariş', 'contract': 'sözleşme', 'tender': 'ihale', 'other': 'diğer'}
 ORIGIN_TR = {'domestic': 'yurt içi', 'foreign': 'yurt dışı', 'unknown': 'belirtilmemiş'}
-_CARDS = {}  # news_id -> extraction, this process only (a repeated question is instant)
 
 
-def cached_review_version(news_id, reviews):
-    live = _CARDS.get(news_id)
-    return review_state.live_version({**live, 'news_id': news_id}, reviews)[:2] if live is not None else None
+class CardData(dict):
+    __slots__ = ('source_fp',)
+
+    def __init__(self, data=(), /, *, source_fp=None):
+        super().__init__(data)
+        self.source_fp = source_fp
+
+    def copy(self):
+        return CardData(self, source_fp=self.source_fp)
+
+
+class CardEntry(NamedTuple):
+    fingerprint: str
+    data: CardData
+
+
+_CARDS: dict[str, CardEntry] = {}  # str(news_id) -> CardEntry, this process only
+_CARDS_LOCK = threading.Lock()
+BROADENED_NOTICE = 'Seçilen tarihlerde sonuç bulunamadı; arama tüm tarihlere genişletildi.'
+
+
+def get_cached_card(news_id):
+    with _CARDS_LOCK:
+        return _CARDS.get(str(news_id))
+
+
+def set_cached_card(news_id, fingerprint, data):
+    entry = CardEntry(fingerprint, data)
+    with _CARDS_LOCK:
+        _CARDS[str(news_id)] = entry
+    return entry
+
+
+def drop_cached_card(news_id):
+    with _CARDS_LOCK:
+        return _CARDS.pop(str(news_id), None)
+
+
+def clear_card_cache():
+    with _CARDS_LOCK:
+        _CARDS.clear()
+
+
+def _card_fingerprint(news_id, text, provider):
+    matriks_value = [str(x) for x in provider] if provider is not None else None
+    payload = json.dumps([str(news_id), text, matriks_value], ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+
+
+def _read_sources(news_ids):
+    nids = list(dict.fromkeys(str(nid) for nid in news_ids))
+    if not nids:
+        return {}
+    from kap_triage.analysis.defence import load_matriks
+    from kap_triage.analysis.pipeline import load_rows
+
+    rows = load_rows(None, nids)
+    by_id = {str(row[0]): row for row in rows}
+    present = [nid for nid in nids if nid in by_id]
+    matriks = load_matriks(present) if present else {}
+    return {nid: (by_id[nid], matriks.get(nid)) if nid in by_id else None for nid in nids}
+
+
+def source_fingerprints(news_ids):
+    """Current source fingerprints {nid: sha256 | None} via one load_rows + one load_matriks read (no CachedJudge)."""
+    sources = _read_sources(news_ids)
+    return {
+        nid: _card_fingerprint(nid, entry[0][4], entry[1]) if entry is not None else None
+        for nid, entry in sources.items()
+    }
 
 
 def search_profiles(hits, sources, live_card=None, importance=None, *, live_news_id=None, reviews=None):
@@ -592,9 +662,15 @@ def search_profiles(hits, sources, live_card=None, importance=None, *, live_news
         live = live_card if is_live else None
         if live is not None:
             data = {**live, 'news_id': nid, 'kap_url': hit.get('kap_url'), 'importance': importance}
+            entry = get_cached_card(nid)
+            cached = entry is not None and live is entry.data
             snapshot = review_state.snapshot_entry(
-                data, day, reviews, source='live', saved=saved, cached=live is _CARDS.get(nid),
+                data, day, reviews, source='live', saved=saved, cached=cached,
             )
+            live_fp = getattr(live, 'source_fp', None)
+            fp = live_fp if live_fp is not None else (entry.fingerprint if cached else None)
+            if fp is not None:
+                snapshot['source_fp'] = fp
             source, applicable = 'live', review_state.live_reviews((data,), reviews)
         elif saved is not None:
             data = saved
@@ -633,25 +709,44 @@ def search_profiles(hits, sources, live_card=None, importance=None, *, live_news
 
 def extract_card(news_id):
     """Production extraction of one disclosure (pipeline.analyze: v3 + code checks + layered defence)."""
-    if news_id not in _CARDS:
-        from kap_triage.analysis.pipeline import analyze, defence_context, judge_pass, load_rows
+    nid = str(news_id)
+    source = _read_sources([nid]).get(nid)
+    if source is None:
+        drop_cached_card(nid)
+        return None
+    row, initial_provider = source
+    text = row[4]
+    fp = _card_fingerprint(nid, text, initial_provider)
+    with _CARDS_LOCK:
+        entry = _CARDS.get(nid)
+        if entry is not None and entry.fingerprint == fp:
+            return entry.data
 
-        rows = load_rows(None, [news_id])
-        if not rows:
-            return None
-        text = rows[0][4]
-        matriks, judge = defence_context([news_id])
-        provider = matriks.get(str(news_id))
-        data = analyze(text, matriks=provider)
-        data = judge_pass([data], [text], judge)[0]
-        from kap_triage.analysis.defence import source_sentence
-        from kap_triage.analysis.review import check_statuses, source_preview
+    from kap_triage.analysis.defence import CachedJudge, source_sentence
+    from kap_triage.analysis.pipeline import analyze, judge_pass
+    from kap_triage.analysis.review import check_statuses, source_preview
 
-        data['source_sentence'] = source_sentence(text, data.get('amount'))[0]  # verbatim, display only
-        data['source_preview'] = source_preview(text)
-        data['checks'] = check_statuses(data, ran=True, source_text=text, provider_record=bool(provider))
-        _CARDS[news_id] = data
-    return _CARDS[news_id]
+    provider = initial_provider
+    judge = CachedJudge()
+    data = analyze(text, matriks=provider)
+    data = judge_pass([data], [text], judge)[0]
+    data['source_sentence'] = source_sentence(text, data.get('amount'))[0]  # verbatim, display only
+    data['source_preview'] = source_preview(text)
+    data['checks'] = check_statuses(data, ran=True, source_text=text, provider_record=bool(provider))
+    card = CardData(data, source_fp=fp)
+
+    fp_after = source_fingerprints([nid]).get(nid)
+    if fp_after is None:
+        drop_cached_card(nid)
+        return None
+    if fp_after != fp:
+        return None
+    with _CARDS_LOCK:
+        existing = _CARDS.get(nid)
+        if existing is not None and existing.fingerprint == fp:
+            return existing.data
+        _CARDS[nid] = CardEntry(fp, card)
+        return card
 
 
 def card_lines(hit, data):
@@ -716,15 +811,16 @@ def detail_answer(
 
     hits = search(question, symbol)
     if not hits:
-        return {'hits': [], 'data': None, 'text': 'Bu soruya uygun bildirim bulunamadı.\n'}
+        msg = 'Bu soruya uygun bildirim bulunamadı.\n'
+        return {'hits': [], 'data': None, 'text': f'{BROADENED_NOTICE}\n{msg}' if broadened else msg}
     data = (extract or extract_card)(hits[0]['news_id']) if card else None
     lines = (
         card_lines(hits[0], data)
         if card
         else [f'# Arama: {question}', f'1. {hits[0]["published_at"][:10]} | {hits[0]["symbol"]} | {hits[0]["kap_url"]}']
     )
-    if broadened and sources is not None:
-        lines.insert(1, 'Seçilen tarihlerde sonuç bulunamadı; arama tüm tarihlere genişletildi.')
+    if broadened:
+        lines.insert(1, BROADENED_NOTICE)
     rest = hits[1:]
     if rest:
         lines += ['', ('Başka bildirim olabilir:' if card else '')]
@@ -743,7 +839,10 @@ def detail_answer(
             'KAP metnini okuyarak doğrulayın.'
         )
     else:
-        lines.append("Arama ilk 5'te doğru bildirimi bağımsız testte 20/20 buldu. KAP metnini okuyarak doğrulayın.")
+        lines.append(
+            "Doğru bildirim ilk 5'te: seçimin yapıldığı 20 soruluk sette 20/20 (bağımsız bir tahmin değil). "
+            'KAP metnini okuyarak doğrulayın.'
+        )
     return {'hits': hits, 'data': data, 'text': '\n'.join(l for l in lines if l is not None) + '\n'}
 
 

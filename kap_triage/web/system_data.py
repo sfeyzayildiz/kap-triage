@@ -20,20 +20,27 @@ PIPELINE_LAYERS = (
     {
         'num': '01',
         'title': 'Toplama',
-        'short': ('collector · pull_guard', '1 istek/sn · 1 çekim/gün'),
-        'modules': 'collect/collector.py, nightly.py, pull_guard.py, prices.py, sectors.py',
-        'inputs': 'Sağlayıcı yeni iş ilişkisi, bildirim metni, günlük fiyat ve sektör uç noktaları',
-        'outputs': 'DuckDB tabloları (new_business, disclosures, daily_bars, symbol_sectors) ve çekim işaretçisi',
-        'boundary': 'Günde en fazla 1 çekim (pull_guard); yalnızca OK durumu sabah hattını tetikler.',
+        'short': ('collector · pull_guard', '1 çekim/gün · kilitli'),
+        'modules': 'collect/collector.py, nightly.py, pull_guard.py, matriks.py, database.py, prices.py, sectors.py',
+        'inputs': 'Sağlayıcı yeni iş ilişkisi, bildirim metni, günlük fiyat ve sektör uç noktaları (.env HTTPS doğrulamalı)',
+        'outputs': 'DuckDB tabloları (init-db 4 tablo), pull.lock + atomik last_pull.txt / pull_log.txt ve çekim durumları',
+        'boundary': (
+            'Günde en fazla 1 çekim (pull.lock + PULL_BUSY=5); bozuk işaretçi FAILED döner (asla SKIPPED değil); '
+            'yalnızca OK durumu sabah hattını tetikler (v2 canlı davranışı doğrulanmadı).'
+        ),
     },
     {
         'num': '02',
         'title': 'Depolama',
-        'short': ('DuckDB 4 tablo', 'SQLite + JSONL yerel'),
-        'modules': 'collect/schema.sql, settings.py (KAP_DATA_DIR)',
-        'inputs': 'Toplama kontrolünden (OK) geçen ham bildirimler, fiyat serileri, analist kararları, onay kuyruğu',
-        'outputs': 'Yerel dosya sistemi üzerinde yalıtılmış veritabanları ve ekleme-tabanlı günlükler',
-        'boundary': 'Ham lisanslı veri yerel dizinde kalır; imajlara gömülmez ve buluta gönderilmez.',
+        'short': ('DuckDB 4 tablo', 'init-db · bakım kilidi'),
+        'modules': 'database.py, collect/schema.sql, settings.py (KAP_DATA_DIR)',
+        'inputs': 'Açık init-db kurulumu, toplama (OK) bildirimleri, fiyat serileri, analist kararları, onay kuyruğu',
+        'outputs': 'Yerel dosya sistemi üzerinde yalıtılmış veritabanları, *.wal.guard-* ve ekleme-tabanlı günlükler',
+        'boundary': (
+            'Kullanılabilir veritabanını yalnız init-db oluşturur (açılış sırasında kaybolan dosya yerine DuckDB’nin '
+            'oluşturabileceği boş dosya algılanır, kullanılmaz, silinmez); yazarlar inode/durum doğrular; db-maintenance '
+            'bakım koordinasyonu zorunludur ve her çağrıda dış yazıcıyı yoklar; ham veri imajlara gömülmez.'
+        ),
     },
     {
         'num': '03',
@@ -86,11 +93,13 @@ COLLECTION_HEALTH = (
     },
     {
         'dimension': 'Tekrarlar ve tek-çekim kuralı',
-        'mechanism': 'Birincil anahtar bazlı INSERT OR REPLACE, sayfa içi seen kümesi ve pull_guard.claim()',
-        'parameters': 'LOOKBACK_DAYS = 3 gün geriye dönük tarama · günde en fazla 1 sağlayıcı çekimi (last_pull.txt / pull_log.txt)',
+        'mechanism': 'Birincil anahtar bazlı INSERT OR REPLACE, sayfa içi seen kümesi, acquire_pull_lock() (pull.lock) ve pull_guard.claim()',
+        'parameters': 'LOOKBACK_DAYS = 3 gün · pull.lock (LOCK_EX|LOCK_NB) · atomik fsync last_pull.txt / pull_log.txt',
         'behavior': (
-            'Aynı gün ikinci çekim girişimi AlreadyPulled ile engellenir ve SKIPPED uyarısı üretir. '
-            'Fiyat çekimi resume=True ile kaldığı yerden devam eder; sektör çekimi after izniyle aynı oturumu paylaşır.'
+            'Aynı gün ikinci çekim girişimi AlreadyPulled ile engellenir (SKIPPED); eşzamanlı aktif çekim PULL_BUSY = 5 döner '
+            've yeniden denenmez; bozuk/okunamaz işaretçi MarkerCorrupt ile FAILED verir (asla SKIPPED değil). Fiyat çekimi '
+            'resume=True ve fsync satır günlüğü ile kaldığı yerden devam eder (boş/bakım DB’sinde istek atmadan temiz durur); '
+            'sektör çekimi after=("prices",) iznini kilidin serbest kalmasından sonra paylaşır.'
         ),
     },
     {
@@ -104,23 +113,25 @@ COLLECTION_HEALTH = (
     },
     {
         'dimension': 'Başarısız ve kısmi toplama ayrımı',
-        'mechanism': 'CollectionStatus çıkış kodları ve koşullu sabah listesi tetiklemesi (nightly.py)',
-        'parameters': 'OK = 0 · FAILED = 1 · PARTIAL = 3 · PRE_PULL_LOCK = 4',
+        'mechanism': 'CollectionStatus çıkış kodları, database.open_writer_identity() ve koşullu sabah listesi tetiklemesi (nightly.py)',
+        'parameters': 'OK = 0 · FAILED = 1 · PARTIAL = 3 · PRE_PULL_LOCK = 4 · PULL_BUSY = 5',
         'behavior': (
-            'Yalnızca OK (0) durumu run_morning() ve seal_day() adımlarını çalıştırır. PARTIAL ve FAILED '
-            'yüksek öncelikli yerel uyarı üretip sıfır olmayan kodla durur; eksik veriden sabah listesi yayımlanmaz.'
+            'Yalnızca OK (0) durumu run_morning() ve seal_day() adımlarını çalıştırır. PARTIAL, FAILED (MarkerCorrupt veya '
+            'eksik/ilklendirilmemiş/yer-değiştirmiş/bakım modunda DB dahil) ve PULL_BUSY = 5 sabah listesi üretmeden durur; '
+            'eksik/bakım/bozuk DB kontrolleri claim() ve ağ isteklerinden önce başarısız kapalı (fail-closed) sonlanır.'
         ),
     },
     {
         'dimension': 'Yeniden deneme mekanizmaları',
         'mechanism': 'Üç aşamalı yeniden deneme: wait_for_network(), retry_on_lock() ve collector.get()',
         'parameters': (
-            'Ağ: NET_RETRIES = 10 × 60 sn · DuckDB kilidi: LOCK_RETRIES = 6 × 300 sn (yalnız PRE_PULL_LOCK) · '
+            'Ağ: NET_RETRIES = 10 × 60 sn · DuckDB kilidi: LOCK_RETRIES = 6 × 300 sn (yalnız PRE_PULL_LOCK = 4 / kilit çakışması) · '
             'API 429/5xx: MIN_INTERVAL = 1,1 sn, MAX_TRIES = 5, 1,1 × 2^n üstel bekleme'
         ),
         'behavior': (
-            'Ağ ve kilit denemeleri pull_guard.claim() öncesinde çalıştığı için uyanma/kilit yeniden denemesi '
-            'ikinci sağlayıcı çekimine dönüşmez. HTTP 4xx (429 hariç) yeniden denenmeden hata verir.'
+            'Ağ ve DB kilit denemeleri pull_guard.claim() öncesinde çalıştığı için uyanma veya PRE_PULL_LOCK yeniden denemesi '
+            'ikinci sağlayıcı çekimine dönüşmez; PULL_BUSY = 5, MarkerCorrupt ve DB bakım/durum hataları yeniden denenmez. '
+            'HTTP 4xx (429 hariç) yeniden denenmeden hata verir.'
         ),
     },
 )
@@ -130,7 +141,7 @@ STORAGE_STORES = (
     {
         'engine': 'DuckDB',
         'artifact': 'kap.duckdb',
-        'access': 'Tek yazıcı (gece toplama hattı) · Panel/Asistan yalnız read_only=True (23:40–23:50 kapalı)',
+        'access': 'Yalnız main.py init-db ile (4 tablo) oluşturulur · Tek yazıcı (database.py inode + WAL koruma · db-maintenance) · Panel read_only=True (23:40–23:50 kapalı)',
         'purpose': 'Yapılandırılmış sağlayıcı kayıtları, tam bildirim metinleri, günlük fiyat çubukları ve sektör eşlemesi',
     },
     {
@@ -146,12 +157,12 @@ STORAGE_STORES = (
         'purpose': 'E-posta kesme (interrupt) ve onay sonrası devam (Command resume) durumunun dayanıklı saklanması',
     },
     {
-        'engine': 'Düz Dosya (JSONL / MD / JSON / NPZ)',
+        'engine': 'Düz Dosya (JSONL / MD / JSON / NPZ / Kilit)',
         'artifact': 'KAP_DATA_DIR içi günlük ve özet dosyaları',
-        'access': 'Panel yalnız review_log.jsonl ve watchlist.json yazar; sabah listesi ve mühürler gece hattınca üretilir',
+        'access': 'Panel yalnız review_log.jsonl ve watchlist.json yazar; sabah listesi, mühürler ve kilit/işaretçi gece hattınca yönetilir',
         'purpose': (
-            'morning_<gün>.jsonl/.md, review_log.jsonl (analist kararları), seals/<gün>.json + seal_log.jsonl '
-            '(SHA-256 değişiklik tespit özetleri), rag_index.npz, clusters.json, last_pull.txt / pull_log.txt'
+            'morning_<gün>.jsonl/.md, review_log.jsonl, seals/<gün>.json + seal_log.jsonl (SHA-256), rag_index.npz, '
+            'clusters.json, pull.lock, atomik last_pull.txt / pull_log.txt, kap.duckdb.maintenance / *.wal.guard-*'
         ),
     },
 )
@@ -173,7 +184,7 @@ SCHEMA_TABLES = (
         'DuckDB · daily_bars',
         '(symbol, date) (PK)',
         '10 sütun: symbol, date, open, high, low, close, volume, total_quantity, weighted_average, time_ms',
-        'Not: Bölünme düzeltmesiz (divide=false) fiyatlar; ≥%30 sıçramalar olası bölünme uyarısıyla işaretlenir.',
+        'Not: Bölünme düzeltmesiz (divide=false) fiyatlar; prices.py yüklemede >%30 sıçramaları sayar, analizde >%22 olası bölünme uyarısı ekler.',
     ),
     (
         'DuckDB · symbol_sectors',
@@ -207,7 +218,10 @@ SCHEDULE_MILESTONES = (
     {
         'time': '23:43',
         'label': 'Zamanlayıcı (nightly)',
-        'detail': 'deploy/*.plist (launchd) ayrı main klonundan main.py nightly başlatır; pull_guard + DNS + 3 günlük toplama.',
+        'detail': (
+            'deploy/*.plist (launchd) ayrı main klonundan main.py nightly başlatır (v1 tarihsel olarak çalıştı; v2 canlı '
+            'doğrulanmadı); DB/bakım ve DNS kontrolü, pull.lock + atomik claim + 3 günlük toplama.'
+        ),
         'tone': 'accent',
     },
     {
@@ -218,8 +232,11 @@ SCHEDULE_MILESTONES = (
     },
     {
         'time': '07:30',
-        'label': 'Masa iletimi (n8n)',
-        'detail': 'İsteğe bağlı hafta içi zamanlama: /api/v1/desks/latest kod çıktısını tutarsız/metinsiz olarak yerel Mailpit’e taşır.',
+        'label': 'Masa iletimi (n8n · taslak)',
+        'detail': (
+            'Faz 8F.1 taslağı (canlı kullanım için pasif tutulur): hafta içi /api/v1/desks/<gün> açık tarih çıktısını '
+            'tutarsız/metinsiz olarak yerel Mailpit’e taşır.'
+        ),
         'tone': 'neutral',
     },
     {
@@ -298,28 +315,49 @@ VERIFICATION_LEDGER = (
         'commit': '26fb731 (main)',
         'scope': 'Python 3.12 ubuntu-latest · ruff, pytest, verify-results, layer-attribution şema/sayım kontrolü (contents: read, ağ/gizli anahtar yok)',
         'result': 'PASS',
-        'freshness': 'Geçmiş main kaydı — presentation/phase-1a güncel commit’leri henüz push edilip CI’da koşulmadı.',
+        'freshness': 'Geçmiş main kaydı — denetim sonrası fix/post-audit-corrections PR’ı GitHub Actions üzerinde henüz koşulmadı.',
     },
     {
         'check': 'İzole Docker ve Compose doğrulaması (ARM64)',
         'commit': '2ce9448',
         'scope': 'Multi-stage Node 22 (@ni-c/smtp-mcp 0.2.0) + Python 3.12 non-root app, CPU PyTorch 2.15.0, 127.0.0.1 portları, telemetri kapalı, ./data imaj dışında',
         'result': 'PASS (ARM64)',
-        'freshness': 'Geçmiş commit kaydı (2ce9448) — güncel dal ve AMD64 mimarisi doğrulanmadı.',
+        'freshness': 'Geçmiş commit kaydı (2ce9448) — güncel dal ve ana uygulamanın AMD64 mimarisi doğrulanmadı.',
     },
     {
-        'check': 'Yerel test ve lint çalıştırması (Faz 3 sonu)',
-        'commit': 'eb9593c (presentation/phase-1a)',
+        'check': 'Yerel test ve lint çalıştırması (Faz 3 tarihsel · Kasım)',
+        'commit': 'eb9593c (tarihsel Faz 3)',
         'scope': 'Sabit sanal ortamda ruff check . + pytest -q (178 passed) + git diff --check',
         'result': 'PASS (yerel)',
-        'freshness': 'Yerel geliştirme kaydı; CI koşusu veya üretim dağıtım onayı değildir.',
+        'freshness': 'Tarihsel geliştirme kaydı; güncel doğrulama tablonun son satırındadır.',
     },
     {
         'check': 'Paket içi dondurulmuş kanıt yeniden sayımı (verify-results & layer-attribution)',
-        'commit': 'eb9593c (yerel) · 26fb731 (CI #31)',
+        'commit': 'c5d74bc · 26fb731 (CI #31)',
         'scope': '5 MATCH (Set C, Regex, Set D, Injection, RAG) ve layer-attribution toplu şema (Set C=100, Set D=50: R=38, U=12)',
         'result': '5 MATCH / PASS',
         'freshness': 'Sayısal yeniden sayım tutarlılığını doğrular; kanıt dosyalarının özgünlüğünün veya bağımsız dış denetiminin garantisi değildir.',
+    },
+    {
+        'check': 'Denetim sonrası yerel & CI-eşdeğeri Linux kontrolleri + sentetik demo konteyneri (6 Ara)',
+        'commit': 'c5d74bc (fix/post-audit-corrections)',
+        'scope': 'macOS ve kök-dışı Linux (uid=1000) ruff check . + pytest -q (669 passed) + test_demo_pin + linux/amd64 demo (4/4 red, 53/53 HTTP)',
+        'result': 'PASS (sentetik)',
+        'freshness': 'Tarihsel: demo tekerleği aşağıdaki satırda yeniden sabitlendi. GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
+    },
+    {
+        'check': 'Güvenilirlik sayfası cümle düzeltmesi sonrası demo tekerleği yeniden sabitleme + konteyner (6 Ara)',
+        'commit': 'fix/post-audit-corrections (817a39b sonrası)',
+        'scope': 'macOS 2 özdeş derleme + linux/amd64 eşleşme (739623d3…) + kök-dışı Linux ruff/pytest/verify-results + linux/amd64 demo (4/4 red, 47/47 HTTP)',
+        'result': 'PASS (sentetik)',
+        'freshness': 'Tarihsel: aşağıdaki satır daha yeni bir doğrulamadır.',
+    },
+    {
+        'check': 'Yayın öncesi bağımsız denetim düzeltmesi: db-maintenance yeniden yoklama + regresyon testleri (6 Ara)',
+        'commit': 'fix/post-audit-corrections (e82789a sonrası)',
+        'scope': 'macOS ve kök-dışı Linux (uid=1000, Node 22) ruff check . + pytest -q + verify-results (5 MATCH) + layer-attribution',
+        'result': 'PASS (sentetik)',
+        'freshness': 'Yayın, v2’nin canlı kullanıma hazır olduğunu göstermez; GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
     },
 )
 
@@ -376,10 +414,10 @@ GOVERNANCE_CONTROLS = (
 AUTOMATION_BOUNDARY = (
     {
         'step': 'Gece toplama',
-        'actor': 'Kod (zamanlayıcı 23:43)',
-        'human': 'Yok. Günde en fazla 1 sağlayıcı çekimi; yalnız OK durumu sabah listesini üretir.',
-        'evidence': 'Mekanizma; toplama başarı oranı ölçülmedi.',
-        'limit': 'PARTIAL veya FAILED durumunda liste yayımlanmaz, yerel uyarı gider.',
+        'actor': 'Kod (zamanlayıcı 23:43 · v1 tarihsel)',
+        'human': 'Yok. Açık init-db + db-maintenance; pull.lock ile günde en fazla 1 çekim; yalnız OK durumu sabah listesini üretir.',
+        'evidence': 'Mekanizma (sentetik eşzamanlı süreç ve E2E testleriyle kapsandı); canlı v2 davranışı ve toplama başarı oranı ölçülmedi.',
+        'limit': 'PARTIAL, FAILED (MarkerCorrupt veya DB hataları dahil) veya PULL_BUSY = 5 durumunda liste yayımlanmaz.',
     },
     {
         'step': 'Çıkarım ve doğrulama',
