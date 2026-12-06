@@ -50,12 +50,37 @@ Every response, including errors, carries a strict Content-Security-Policy (no s
   SOURCE_DATE_EPOCH=1795894003 python deploy/demo/build.py --out-dir <dir>
   ```
 
-  At commit `e8305095`, on macOS (Apple zlib 1.2.12) and Linux (zlib 1.3), both with umask 022 and setuptools 84.2.1, the result had sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`, which remains pinned in `Dockerfile.demo` until the final post-audit wheel rebuild (Phase 5). Because post-audit edits modify `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` (both in the wheel allowlist), a wheel rebuilt from the current source tree produces a different hash and is rejected by `Dockerfile.demo`, whereas `Dockerfile.demo` would still accept the historical `e8305095` wheel artifact (`bec4761f...`) if supplied; the existing pin therefore does not imply source-to-wheel parity with the current tree. Other environments can also give other bytes (limit 3 below).
+  The `Dockerfile.demo` pin (`c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883`) matches the current tree's wheel on both measured platforms (macOS Apple zlib 1.2.12 and Linux zlib 1.3.1, both with umask 022 and setuptools 84.2.1), guarded by `deploy/demo/inputs.sha256` (`tests/test_demo_pin.py`). Historically, at commit `e8305095`, the pin was `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`. Other environments may still produce different wheel bytes (limit 3 below).
 - `Dockerfile.demo` builds for `linux/amd64` only. It needs the wheel in the build context and the Linux dependency wheels as a named build context, `wheelhouse`. It installs both with the network switched off, checks the wheel hash first, and runs as user `10001:10001` with Uvicorn's access log and proxy headers off.
 - No container image is published. Whoever hosts the demo builds the image.
 
+## Rebuild (6 Dec 2026)
+- **Build source:** wheel inputs identical to commit `6f06d30`, recorded and verified by `deploy/demo/inputs.sha256` (`tests/test_demo_pin.py`).
+- **Wheel sha256:** `c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883` (`kap_triage_demo-0.1.0-py3-none-any.whl`).
+- **Measured builds:** two isolated macOS arm64 builds (`Apple zlib 1.2.12` runtime, `setuptools==84.2.1`, `umask 022`, `SOURCE_DATE_EPOCH=1795894003`) and one `linux/amd64` `python:3.12` container build (`Linux-7.0.14-linuxkit-x86_64-with-glibc2.41`, Python `3.12.16`, `zlib 1.3.1`, `setuptools==84.2.1`, `umask 022`) all produced the identical sha256 `c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883`.
+- **Container image (`linux/amd64`, built offline with `--network=none` from clean export):**
+  - Base image digest (`python:3.12-slim`): `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`.
+  - Wheelhouse (`manylinux2014_x86_64`, Python 3.12, 14 wheels):
+    - `6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6`  `annotated_doc-0.0.7-py3-none-any.whl`
+    - `f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0`  `annotated_types-0.8.0-py3-none-any.whl`
+    - `c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026`  `anyio-4.16.0-py3-none-any.whl`
+    - `8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37`  `click-8.5.1-py3-none-any.whl`
+    - `29855611987573e1fadc87ff3076cd6dac37ea81aa44cbf23918cab8b96b4716`  `fastapi-0.160.0-py3-none-any.whl`
+    - `63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86`  `h11-0.16.0-py3-none-any.whl`
+    - `387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7`  `idna-3.21-py3-none-any.whl`
+    - `d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5`  `opentelemetry_api-1.46.1-py3-none-any.whl`
+    - `653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc`  `pydantic-2.14.4-py3-none-any.whl`
+    - `470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d`  `pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl`
+    - `478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4`  `starlette-1.10.0-py3-none-any.whl`
+    - `481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8`  `typing_extensions-4.16.0-py3-none-any.whl`
+    - `bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39`  `typing_inspection-0.4.5-py3-none-any.whl`
+    - `913b2b88672343739927ce381ff9e2ad62541f9f8289664fa1d1d3803fa2ce6c`  `uvicorn-0.37.0-py3-none-any.whl`
+  - **Fail-closed start:** 4/4 incomplete configurations refused (`PORT` missing, Host allowlist missing, Origin allowlist missing, non-HTTPS `http://` Origin).
+  - **Hardened run & HTTP smoke (`--network none --read-only --cap-drop ALL --security-opt no-new-privileges`, no published ports):** 53/53 HTTP smoke checks passed via loopback inside the container's network namespace (`/genel`, `/days`, `/day/2026-11-13`, `/arastirma`, `/kart`, `/guvenilirlik`, `/sistem`, `/healthz` all HTTP 200; refused Host `evil.example` HTTP 403; CSP hash, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin` verified on every response; container log traceback-free).
+- **Still open in CI (outside container build):** Only the GitHub Actions run on the PR (`.github/workflows/tests.yml`) remains open. The CI-equivalent local `linux/amd64` non-root (`uid=1000`, `python:3.12` + Node `v22.23.5`) pre-flight passed `ruff check .`, `pytest -q` (`669 passed, 0 failed, 0 skipped`), `main.py verify-results` (`5 MATCH`), and the `layer-attribution` assertion block.
+
 ## Verification record (29 Nov 2026)
-Historical record strictly for commit `e8305095` and wheel sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`: one GitHub Actions run on `ubuntu-24.04` with Python 3.12.6. Post-audit edits to `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` change wheel inputs, so the wheel and container checks below do **not** cover builds from the current tree. Wheel rebuild, new `Dockerfile.demo` pin and container re-verification are deferred to Phase 5 (final regression).
+Historical record strictly for commit `e8305095` and wheel sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`: one GitHub Actions run on `ubuntu-24.04` with Python 3.12.6. Post-audit edits to `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` changed wheel inputs, so those 29 Nov container checks do **not** cover builds from the current tree.
 - **Wheel:** rebuilt on Linux (zlib 1.3) with the same sha256 as the pin, and the same file list as the local macOS builds.
 - **Image:** linux/amd64. On top of the base image it adds exactly one layer, and every file in that layer is under `/opt/demo`. The installed packages are exactly the wheelhouse plus the demo wheel.
 - **Fail-closed start:** 4/4 incomplete configurations were refused (no `PORT`, no Host allowlist, no origins, an HTTP origin).
@@ -64,9 +89,9 @@ Historical record strictly for commit `e8305095` and wheel sha256 `bec4761f0d169
 - **Tests:** the test workflow (`.github/workflows/tests.yml`) was green on every step at commit `b68ba6be`: ruff, 537 tests, `verify-results` 5 MATCH, layer-attribution.
 
 ## Accepted limits
-1. The base image is pulled by tag (`python:3.12-slim`), not pinned. The digest is recorded per run (29 Nov: `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`).
+1. The base image is pulled by tag (`python:3.12-slim`), not pinned. The digest is recorded per run (29 Nov and 6 Dec: `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`).
 2. The dependency wheelhouse is not hash-locked. `click`, `annotated-doc` and `opentelemetry-api` are not in `requirements.txt` and resolve at build time; their names and hashes are logged.
-3. The wheel bytes depend on the build environment (umask, deflate implementation). They were measured identical only on macOS (Apple zlib 1.2.12) and Linux (zlib 1.3), both with umask 022.
+3. The wheel bytes depend on the build environment (umask, deflate implementation). They were measured identical only on macOS (Apple zlib 1.2.12) and Linux (zlib 1.3 and 1.3.1), both with umask 022.
 4. The demo build prints two setuptools warnings: the TOML table form of `project.license` is deprecated (deadline 2027-02-18), and `kap_triage.demo.fixtures` is not in the package list (`v1.json` is still shipped). The build stays valid because setuptools is pinned to 84.2.1.
 5. `tests.yml` uses tag-pinned actions, installs from `pyproject.toml` (indirect dependency versions are not pinned) and runs on `ubuntu-latest`. A green run is a measurement at one point in time.
 6. The HTTP smoke test covers the listed pages and the theme post. The `/arastirma` and `/kart` forms are covered by unit tests only.

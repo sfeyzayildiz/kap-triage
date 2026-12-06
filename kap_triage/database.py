@@ -70,8 +70,11 @@ CORE_TABLES = ('new_business', 'disclosures')
 HINTS = {
     'missing': 'create it once with "python main.py init-db", or check KAP_DATA_DIR and the data/ folder or link',
     'uninitialized': (
-        'it has no KAP tables; check KAP_DATA_DIR. If it is a blank file created by mistake, '
-        'move it away and run "python main.py init-db"'
+        'it has no KAP tables; check KAP_DATA_DIR, or move a newly created blank file away and run '
+        '"python main.py init-db". If this database worked before, it may have vanished while being opened '
+        'and been recreated blank (Linux can report this as uninitialized rather than replaced): do not '
+        'delete it or any *.wal.guard-* file, and move it away only after following guard recovery in '
+        'docs/runbook.md'
     ),
     'replaced': (
         'the file changed while it was being opened; no pull was claimed; inspect the folder before retrying '

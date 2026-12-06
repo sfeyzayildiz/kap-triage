@@ -271,12 +271,12 @@ os._exit(0)
 
 def test_writer_rejects_file_replaced_during_connect(tmp_path, monkeypatch):
     path = tmp_path / 'kap.duckdb'
+    moved = tmp_path / 'moved.duckdb'
     database.init_db(str(path))
     real_connect = duckdb.connect
 
     def replace_before_connect(db_path, **kwargs):
-        path.unlink()
-        path.with_suffix('.duckdb.wal').unlink(missing_ok=True)
+        os.replace(path, moved)
         return real_connect(db_path, **kwargs)
 
     monkeypatch.setattr(database.duckdb, 'connect', replace_before_connect)
@@ -285,9 +285,83 @@ def test_writer_rejects_file_replaced_during_connect(tmp_path, monkeypatch):
 
     assert exc.value.reason == 'replaced'
     assert 'no pull was claimed' in str(exc.value)
+    with closing(real_connect(str(moved), read_only=True)) as con:
+        assert set(database.CORE_TABLES) <= database.tables(con)
     with closing(real_connect(str(path), read_only=True)) as con:
         assert con.execute('SELECT table_name FROM duckdb_tables()').fetchall() == []
     assert not list(tmp_path.glob('kap.duckdb.wal.guard-*'))
+
+
+def test_writer_rejects_file_unlinked_during_connect(tmp_path, monkeypatch):
+    path = tmp_path / 'kap.duckdb'
+    database.init_db(str(path))
+    real_connect = duckdb.connect
+
+    def unlink_before_connect(db_path, **kwargs):
+        path.unlink()
+        path.with_suffix('.duckdb.wal').unlink(missing_ok=True)
+        return real_connect(db_path, **kwargs)
+
+    monkeypatch.setattr(database.duckdb, 'connect', unlink_before_connect)
+    with pytest.raises(database.DatabaseUnavailable) as exc:
+        database.open_writer(str(path))
+
+    assert exc.value.reason in {'replaced', 'uninitialized'}
+    if exc.value.reason == 'uninitialized':
+        msg = str(exc.value)
+        assert '*.wal.guard-*' in msg
+        assert 'docs/runbook.md' in msg
+    with closing(real_connect(str(path), read_only=True)) as con:
+        assert con.execute('SELECT table_name FROM duckdb_tables()').fetchall() == []
+    assert not list(tmp_path.glob('kap.duckdb.wal.guard-*'))
+
+
+def test_vanish_race_with_inode_reuse_preserves_crash_wal_guard_and_recovers(tmp_path, monkeypatch):
+    import shutil
+
+    path = tmp_path / 'kap.duckdb'
+    wal = make_crash_wal_db(tmp_path, path, 'committed-inode-reuse-row')
+    wal_bytes = wal.read_bytes()
+    backup = tmp_path / 'original_backup.duckdb'
+    shutil.copyfile(path, backup)
+
+    before_id = database._identity(os.stat(path))
+    real_identity = database._identity
+    real_connect = duckdb.connect
+    reused_map = {}
+
+    monkeypatch.setattr(database, '_identity', lambda st: reused_map.get(real_identity(st), real_identity(st)))
+
+    def unlink_with_reused_inode(db_path, **kwargs):
+        path.unlink()
+        con = real_connect(db_path, **kwargs)
+        new_id = real_identity(os.stat(db_path))
+        reused_map[new_id] = before_id
+        return con
+
+    monkeypatch.setattr(database.duckdb, 'connect', unlink_with_reused_inode)
+    with pytest.raises(database.DatabaseUnavailable) as caught:
+        database.open_writer(str(path))
+
+    assert caught.value.reason == 'uninitialized'
+    msg = str(caught.value)
+    guards = sorted(tmp_path.glob('kap.duckdb.wal.guard-*'))
+    assert len(guards) == 1
+    guard = guards[0]
+    assert 'committed WAL preserved at' in msg and str(guard) in msg
+    assert '*.wal.guard-*' in msg and 'docs/runbook.md' in msg
+    assert guard.read_bytes() == wal_bytes
+    assert not wal.exists()
+
+    with closing(real_connect(str(path), read_only=True)) as con:
+        assert con.execute('SELECT table_name FROM duckdb_tables()').fetchall() == []
+
+    monkeypatch.undo()
+    path.unlink()
+    os.rename(backup, path)
+    os.link(guard, wal)
+    with closing(database.open_reader(str(path))) as con:
+        assert con.execute('SELECT news_id FROM disclosures').fetchall() == [('committed-inode-reuse-row',)]
 
 
 def test_cli_run_checks_and_initializes_database(tmp_path, monkeypatch):

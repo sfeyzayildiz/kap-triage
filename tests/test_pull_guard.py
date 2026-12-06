@@ -70,6 +70,8 @@ def test_pull_guard():
     ],
 )
 def test_corrupt_marker_fails_closed_in_claim_and_cli(tmp_path, payload, chmod_zero):
+    if chmod_zero and os.geteuid() == 0:
+        pytest.skip('root bypasses file modes')
     marker = tmp_path / 'last_pull.txt'
     log = tmp_path / 'pull_log.txt'
     marker.write_bytes(payload)
@@ -150,3 +152,37 @@ def test_historical_unknown_kinds_read_valid_and_block_same_day_claim(tmp_path):
 
     with pytest.raises(ValueError, match='unknown pull kind'):
         claim('capital', today=date(2026, 11, 19), path=marker, log=log)
+
+
+def test_unreadable_marker_permission_error_fails_closed_regardless_of_uid(tmp_path, monkeypatch, capsys):
+    import builtins
+    import errno
+
+    payload = b'2026-11-11 collector 12:00\n'
+    marker = tmp_path / 'last_pull.txt'
+    log = tmp_path / 'pull_log.txt'
+    marker.write_bytes(payload)
+    real_open = builtins.open
+
+    def deny_marker_open(file, *args, **kwargs):
+        try:
+            target = os.fspath(file)
+        except TypeError:
+            target = None
+        if target == str(marker):
+            raise PermissionError(errno.EACCES, 'Permission denied', target)
+        return real_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(builtins, 'open', deny_marker_open)
+        scoped.setattr(pull_guard, 'MARKER', str(marker))
+        with pytest.raises(MarkerCorrupt) as caught:
+            claim('collector', today=date(2026, 11, 11), path=marker, log=log)
+        assert 'Permission' in str(caught.value)
+        assert not log.exists()
+
+        rc = pull_guard.main()
+        assert rc != 0
+        assert 'corrupt' in capsys.readouterr().err.lower()
+
+    assert marker.read_bytes() == payload

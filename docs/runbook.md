@@ -25,7 +25,7 @@ Before loading the version 2 job, copy `deploy/com.feyza.kap-daily.plist` to `~/
 | collector FAILED, DB lock | The lock retry entry identifies the holder when available. Close the panel or notebook holding `data/kap.duckdb`. The next night fills the gap. Only real lock contention is retried (collector exit code 4, `PRE_PULL_LOCK`). |
 | collector FAILED, `another pull is running` (exit 5, `PULL_BUSY`) | Another process holds `data/pull.lock` for an in-flight vendor pull. Nightly does not retry because that pull has already claimed the day. Wait for the active pull to finish; never delete `pull.lock`. |
 | FAILED, `MarkerCorrupt` / corrupt `last_pull.txt` | `last_pull.txt` is unreadable, empty, garbled, or has a malformed kind token (valid tokens match `^[a-z][a-z0-9_]*$`, including historical kinds like `capital` or `fdv`); the guard fails closed and nightly sends `FAILED` (never `SKIPPED`). Inspect `data/pull_log.txt` to see whether today's pull already ran; only if you are sure no pull ran today, delete `data/last_pull.txt` consciously before retrying. |
-| FAILED, `database missing` / `uninitialized` / `unreadable` | No pull was claimed. Check `KAP_DATA_DIR` and that the deploy clone's `data/` link points to the real folder (`main.py init-db --check`). Create a database only for a genuinely new installation (`main.py init-db`); restore a damaged one from a copy under maintenance mode. A `kap.duckdb.wal` without its database may hold committed writes: restore the database file it belongs to, do not delete it. |
+| FAILED, `database missing` / `uninitialized` / `unreadable` | No pull was claimed. Check `KAP_DATA_DIR` and that the deploy clone's `data/` link points to the real folder (`main.py init-db --check`). Create a database only for a genuinely new installation (`main.py init-db`); restore a damaged one from a copy under maintenance mode. A `kap.duckdb.wal` without its database may hold committed writes: restore the database file it belongs to, do not delete it. If `database uninitialized` appears for a database that worked before, it may have vanished while being opened and been recreated blank (Linux can report this as `uninitialized` rather than `replaced`): do not delete it or any `*.wal.guard-*` file; move it away only after following the guard recovery steps below. |
 | FAILED, `database maintenance` | Maintenance mode is active (`kap.duckdb.maintenance`). No pull was claimed and no network check ran. Finish the database change, verify with `main.py init-db --check`, and run `main.py db-maintenance off`. |
 | FAILED, `database replaced` | The database or `data/` link changed while being opened; no pull was claimed and nothing was written to the replaced target. Inspect the folder with `main.py init-db --check` before retrying. If a blank `kap.duckdb` appeared after a vanish race, do not delete any `*.wal.guard-*` file; follow the guard recovery steps below. |
 | FAILED, `this process already has the database open` | A process tried to open a writer while it already held an open descriptor to the same `kap.duckdb` (forbidden so descriptor-based ABA checks stay exact and POSIX locks are never dropped). Close the prior connection or run the writer in a separate process. |
@@ -161,3 +161,41 @@ Stop the panel before 23:40.
 ```
 cp data/gold_set_c.jsonl data/rag_questions*.jsonl ~/kap-backups/
 ```
+
+## Post-audit deployment checklist
+
+Run these steps in order when landing `fix/post-audit-corrections` onto the production deploy clone:
+
+1. **Confirm Linux CI green before merging:** check `.github/workflows/tests.yml` on the PR and verify `ruff check .`, `pytest -q`, `python main.py verify-results` (`5 MATCH`), and the `layer-attribution` schema/count assertion (`set_c=100, set_d all=50 (R=38, U=12)`) all exit `0`.
+2. **Update the deploy clone after merging to `main` and re-verify offline checks there:**
+   ```
+   git pull -q && .venv/bin/pip install -q -r requirements.txt && .venv/bin/pip install -q --no-deps -e .
+   .venv/bin/pytest -q && .venv/bin/python main.py verify-results
+   ```
+   Expect full pytest green (`0` failures) and `5 MATCH`.
+3. **Pause nightly, verify real DB state, and run a maintenance round-trip:**
+   ```
+   launchctl bootout gui/$(id -u)/com.feyza.kap-daily
+   .venv/bin/python main.py init-db --check
+   .venv/bin/python main.py db-maintenance on && .venv/bin/python main.py db-maintenance status && .venv/bin/python main.py db-maintenance off
+   ```
+   Expect `database ok`, `maintenance=off`, no leftover `*.wal.guard-*` files, and clean maintenance state transitions.
+4. **Inspect the daily pull marker read-only:**
+   ```
+   .venv/bin/python -m kap_triage.collect.pull_guard
+   ```
+   Must not print `corrupt` or exit non-zero (well-formed historical kinds such as `capital` or `fdv` are valid and accepted).
+5. **Run one supervised nightly (consumes that day's pull quota):**
+   ```
+   .venv/bin/python main.py nightly
+   ```
+   Check the alert status, `data/daily.log`, and `data/pull_log.txt` for expected single-pull recording.
+6. **Resume the nightly launchd job alone on the next morning:**
+   ```
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.feyza.kap-daily.plist
+   ```
+
+**Standing operational rules:**
+- The maintenance procedure (`db-maintenance on` / `status` / `off` while paused) is mandatory before moving, restoring, or retargeting `kap.duckdb` or the `data/` link.
+- Never delete `last_pull.txt`, `pull_log.txt`, or `raw_bars/_manifest.jsonl` to reopen a daily vendor quota.
+- Never run old-protocol and new-protocol pullers side by side.
