@@ -38,3 +38,107 @@ def test_chat():
     assert 'kart olarak' in empty and 'Fonet' in empty
     h = render_answer('## 1. Son bildirim\n# Başlık\nsatır')
     assert '##' not in h and '<div class="ah">1. Son bildirim</div>' in h and '<div class="ah">Başlık</div>' in h
+
+
+def test_answer_is_current_fingerprint_and_batching(monkeypatch):
+    import duckdb
+
+    from kap_triage import review_state
+    from kap_triage.assistant import agent
+    from kap_triage.web import chat, panel
+
+    card = {
+        'news_id': '701',
+        'subject': 'radar',
+        'event_type': 'contract',
+        'amount': 1_500_000.0,
+        'currency': 'USD',
+        'duration': '12 ay',
+        'needs_review': False,
+        'needs_review_reasons': [],
+    }
+    fp1 = 'fp-one'
+    fp2 = 'fp-two'
+    agent.clear_card_cache()
+    try:
+        agent.set_cached_card('701', fp1, card)
+        agent.set_cached_card('702', fp2, {**card, 'news_id': '702'})
+        snap1 = review_state.snapshot_entry(card, '2026-09-17', {}, source='live', cached=True)
+        snap1['source_fp'] = fp1
+        snap2 = review_state.snapshot_entry({**card, 'news_id': '702'}, '2026-09-17', {}, source='live', cached=True)
+        snap2['source_fp'] = fp2
+        record = {'review_snapshot': {'701': snap1, '702': snap2}}
+
+        batch_calls = []
+        monkeypatch.setattr(panel, 'load_reviews', lambda: {})
+
+        def fake_fps(nids):
+            batch_calls.append(list(nids))
+            return {'701': fp1, '702': fp2}
+
+        monkeypatch.setattr(agent, 'source_fingerprints', fake_fps)
+        assert chat.answer_is_current(record, saved={}, reviews={})
+        assert batch_calls == [['701', '702']]  # one batched call per answer_is_current
+
+        # Missing/empty source_fp fails closed
+        no_fp = {'review_snapshot': {'701': {k: v for k, v in snap1.items() if k != 'source_fp'}}}
+        assert not chat.answer_is_current(no_fp, saved={}, reviews={})
+        assert not chat.answer_is_current(
+            {'review_snapshot': {'701': {**snap1, 'source_fp': ''}}}, saved={}, reviews={}
+        )
+
+        # Missing row returns False
+        monkeypatch.setattr(agent, 'source_fingerprints', lambda nids: {'701': fp1, '702': None})
+        assert not chat.answer_is_current(record, saved={}, reviews={})
+
+        # duckdb.Error returns False cleanly
+        monkeypatch.setattr(
+            agent,
+            'source_fingerprints',
+            lambda nids: (_ for _ in ()).throw(duckdb.IOException('locked')),
+        )
+        assert not chat.answer_is_current(record, saved={}, reviews={})
+
+        # Uncached live entries (cached=False) WITH source_fp run batched current-source check (c)
+        evicted_snap = review_state.snapshot_entry(card, '2026-09-17', {}, source='live', cached=False)
+        evicted_only = {'review_snapshot': {'704': {**evicted_snap, 'source_fp': 'fp-four'}}}
+        batch_calls.clear()
+
+        def mixed_fps(nids):
+            batch_calls.append(list(nids))
+            return {'701': fp1, '704': 'fp-four'}
+
+        monkeypatch.setattr(agent, 'source_fingerprints', mixed_fps)
+        assert chat.answer_is_current(evicted_only, saved={}, reviews={})
+        assert chat.answer_is_current(
+            {'review_snapshot': {'701': snap1, '704': {**evicted_snap, 'source_fp': 'fp-four'}}},
+            saved={},
+            reviews={},
+        )
+        assert batch_calls == [['704'], ['701', '704']]
+
+        # Evicted / cached=False entry with source_fp invalidates on mismatch, missing row, empty fp, or duckdb.Error
+        monkeypatch.setattr(agent, 'source_fingerprints', lambda nids: {'704': 'fp-changed'})
+        assert not chat.answer_is_current(evicted_only, saved={}, reviews={})
+        monkeypatch.setattr(agent, 'source_fingerprints', lambda nids: {'704': None})
+        assert not chat.answer_is_current(evicted_only, saved={}, reviews={})
+        assert not chat.answer_is_current(
+            {'review_snapshot': {'704': {**evicted_snap, 'source_fp': ''}}}, saved={}, reviews={}
+        )
+        monkeypatch.setattr(
+            agent,
+            'source_fingerprints',
+            lambda nids: (_ for _ in ()).throw(duckdb.IOException('locked')),
+        )
+        assert not chat.answer_is_current(evicted_only, saved={}, reviews={})
+
+        # Uncached live entries without source_fp (injected test extractors) stay unaffected with 0 DB calls
+        monkeypatch.setattr(
+            agent,
+            'source_fingerprints',
+            lambda nids: (_ for _ in ()).throw(AssertionError('must not check DB for cached=False')),
+        )
+        uncached_snap = review_state.snapshot_entry(card, '2026-09-17', {}, source='live', cached=False)
+        assert chat.answer_is_current({'review_snapshot': {'701': uncached_snap}}, saved={}, reviews={})
+    finally:
+        agent.clear_card_cache()

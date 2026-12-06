@@ -118,19 +118,24 @@ def answer_is_current(record, *, saved=None, reviews=None):
     snapshot = record.get('review_snapshot')
     if not snapshot:
         return True
+    import duckdb
+
+    from kap_triage.assistant.agent import get_cached_card, source_fingerprints
     from kap_triage.web import panel
 
     days = {}
+    to_verify = []
     try:
         reviews = panel.load_reviews() if reviews is None else reviews
         for nid, entry in snapshot.items():
             day = entry['day']
             if saved is None:
                 if day not in days:
-                    days[day] = {
-                        str(item['news_id']): item
-                        for item in panel.load_day(day) or ()
-                    } if panel.valid_day(day) else {}
+                    days[day] = (
+                        {str(item['news_id']): item for item in panel.load_day(day) or ()}
+                        if panel.valid_day(day)
+                        else {}
+                    )
                 item = days[day].get(nid)
             else:
                 item = saved.get((day, nid))
@@ -144,12 +149,28 @@ def answer_is_current(record, *, saved=None, reviews=None):
                 identity, shown = entry['version'][:2]
                 if (shown == 'rejected') != review_state.has_reject(nid, identity, reviews):
                     return False
+                fp = entry.get('source_fp')
                 if entry['cached']:
-                    from kap_triage.assistant.agent import cached_review_version
-
-                    if cached_review_version(nid, reviews) != tuple(entry['version'][:2]):
+                    if not fp:
                         return False
-    except (OSError, ValueError, KeyError, TypeError):
+                    cached_entry = get_cached_card(nid)
+                    if cached_entry is None or cached_entry.fingerprint != fp:
+                        return False
+                    if (
+                        review_state.live_version({**cached_entry.data, 'news_id': nid}, reviews)[:2]
+                        != tuple(entry['version'][:2])
+                    ):
+                        return False
+                    to_verify.append((nid, fp))
+                elif 'source_fp' in entry:
+                    if not fp:
+                        return False
+                    to_verify.append((nid, fp))
+        if to_verify:
+            live_fps = source_fingerprints([nid for nid, _ in to_verify])
+            if any(live_fps.get(nid) != fp for nid, fp in to_verify):
+                return False
+    except (OSError, ValueError, KeyError, TypeError, duckdb.Error):
         return False
     return True
 

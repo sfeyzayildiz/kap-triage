@@ -104,3 +104,41 @@ def test_mcp_night_window_blocks_before_loading_context_and_handles_empty_archiv
     assert err_empty_db is None and s_empty_db['day'] == '2026-11-13' and s_empty_db['note'] is None
     s_unsaved, err_unsaved = build_state('morning_list', {'day': '2026-11-14'}, ctx)
     assert err_unsaved is None and s_unsaved['day'] == '2026-11-12' and 'henüz toplanmadı' in s_unsaved['note']
+
+
+def test_mcp_tool_list_and_search_footer_warranted(monkeypatch):
+    from kap_triage.assistant import agent
+    import kap_triage.assistant.search as rag_search
+    from kap_triage.web import mcp_server
+
+    assert set(mcp_server.TOOL_INTENT) == {
+        'morning_list',
+        'company_history',
+        'search_disclosures',
+        'why_moved',
+        'company_brief',
+    }
+    ctx = {
+        'symbols': {'ASELS'},
+        'last_disclosure': date(2026, 11, 12),
+        'last_bar': date(2026, 11, 10),
+        'today': date(2026, 11, 14),
+    }
+    monkeypatch.setattr(agent, 'load_context', lambda: ctx)
+    monkeypatch.setattr(rag_search, 'load_index', lambda: {'dummy': True})
+    monkeypatch.setattr(
+        rag_search,
+        'search_question',
+        lambda *a, **kw: [
+            {'news_id': '1', 'symbol': 'ASELS', 'published_at': '2026-11-12 10:00:00', 'kap_url': 'https://kap.org.tr/1'}
+        ],
+    )
+    out = mcp_server.run_tool('search_disclosures', {'query': 'radar'}, now=datetime(2026, 11, 20, 12, 0))
+    expected_footer = (
+        'Sonuçlar anlam benzerliğine göre sıralandı. Yeniden sıralama 20 soruluk Set D üzerinde seçildi; '
+        'aynı sette doğru bildirim ilk 5 sonuçta 20/20, ilk sırada 17/20 (bağımsız bir tahmin değil). '
+        'Yalnız gömme aramasıyla, bir kez kullanılan 48 soruda ilk 5 isabet 0,875. '
+        'KAP metnini okuyarak doğrulayın.'
+    )
+    assert out.strip().endswith(expected_footer)
+    assert 'Bağımsız 20' not in out

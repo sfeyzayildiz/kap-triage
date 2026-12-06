@@ -379,23 +379,27 @@ def test_research_profiles_reach_chat_and_guided_form(monkeypatch):
     assert not rec['error'] and guided.count('Bu sonuca nasıl ulaştık?') == 3
     assert 'Yeniden sıralama sonrası konum: 1' in guided
 
-    from kap_triage.analysis import pipeline
+    from kap_triage.analysis import defence, pipeline
 
     calls = []
     analyze = pipeline.analyze
-    monkeypatch.setattr(agent, '_CARDS', {})
+    agent.clear_card_cache()
     monkeypatch.setattr(
         pipeline,
         'load_rows',
         lambda _, ids: [(nid, hits[1]['kap_url'], 'ASELS', hits[1]['published_at'], malicious) for nid in ids],
     )
-    monkeypatch.setattr(pipeline, 'defence_context', lambda _: ({'2': (100_000, 'USD', 40)}, lambda _: 'fact'))
+    monkeypatch.setattr(defence, 'load_matriks', lambda _: {'2': (100_000, 'USD', 40)})
+    monkeypatch.setattr(defence, 'CachedJudge', lambda: (lambda _: 'fact'))
     monkeypatch.setattr(
         pipeline,
         'analyze',
         lambda text, **kwargs: analyze(text, extract=lambda _: calls.append(text) or dict(CARD), **kwargs),
     )
-    rec = form.run({'type': 'detail', 'symbol': 'ASELS', 'text': 'radar'}, CTX, now=now, chart=lambda _: '')
+    try:
+        rec = form.run({'type': 'detail', 'symbol': 'ASELS', 'text': 'radar'}, CTX, now=now, chart=lambda _: '')
+    finally:
+        agent.clear_card_cache()
     first, other, _ = rec['explanations']
     assert calls == [malicious] and first['verification_origin'] == 'Bildirim kartı'
     assert 'yapılmadı' in first['checks']['second_extraction']
@@ -508,3 +512,559 @@ def test_empty_archive_none_dates_and_verified_empty_vs_missing_list(monkeypatch
     assert v_saved['day'] == '2026-11-13' and v_saved['note'] is None
     v_missing = validate({'intent': 'morning', 'symbol': None, 'date': '2026-11-14', 'query': None}, '14 Kasım', ctx_older)
     assert v_missing['day'] == '2026-11-12' and 'henüz toplanmadı' in v_missing['note']
+
+
+def _patch_card_pipeline(monkeypatch, rows_by_id, matriks_by_id, counts, *, analyze_fn=None, judge_cls=None):
+    from kap_triage.analysis import defence, pipeline
+    from kap_triage.analysis import morning as morning_mod
+
+    def fake_load_rows(date_value, ids):
+        counts['load_rows'] += 1
+        return [
+            (str(nid), f'https://www.kap.org.tr/tr/Bildirim/{nid}', 'ASELS', '2026-09-17 10:00:00', rows_by_id[str(nid)])
+            for nid in ids
+            if str(nid) in rows_by_id
+        ]
+
+    def fake_load_matriks(news_ids):
+        counts['load_matriks'] += 1
+        return {str(nid): matriks_by_id[str(nid)] for nid in news_ids if str(nid) in matriks_by_id}
+
+    class FakeJudge:
+        def __init__(self):
+            counts['CachedJudge'] += 1
+
+        def __call__(self, sentence):
+            return 'fact'
+
+    def fake_analyze(text, **kwargs):
+        counts['analyze'] += 1
+        if analyze_fn is not None:
+            return analyze_fn(text, **kwargs)
+        return dict(CARD)
+
+    def fake_judge_pass(results, texts, judge, **kwargs):
+        counts['judge_pass'] += 1
+        return results
+
+    monkeypatch.setattr(pipeline, 'load_rows', fake_load_rows)
+    monkeypatch.setattr(defence, 'load_matriks', fake_load_matriks)
+    monkeypatch.setattr(defence, 'CachedJudge', judge_cls or FakeJudge)
+    monkeypatch.setattr(pipeline, 'analyze', fake_analyze)
+    monkeypatch.setattr(pipeline, 'judge_pass', fake_judge_pass)
+    monkeypatch.setattr(morning_mod, 'load_saved', lambda _: [])
+    monkeypatch.setattr(panel, 'load_reviews', lambda: {})
+    monkeypatch.setattr(agent, 'answer_reviews', lambda _: {})
+
+
+def test_card_cache_hit_and_cached_judge_guard(monkeypatch):
+    from kap_triage.analysis import defence
+
+    rows = {'2': 'İlk sözleşme. 1.500.000 USD bedelli sözleşme.'}
+    matriks = {'2': (1_500_000.0, 'USD', 40.0)}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts)
+    agent.clear_card_cache()
+    try:
+        first = agent.extract_card('2')
+        assert first is not None and counts == {
+            'load_rows': 2,
+            'load_matriks': 2,
+            'CachedJudge': 1,
+            'analyze': 1,
+            'judge_pass': 1,
+        }
+
+        def fail_judge():
+            raise AssertionError('CachedJudge must not be constructed on cache hit')
+
+        monkeypatch.setattr(defence, 'CachedJudge', fail_judge)
+        second = agent.extract_card('2')
+        assert second is first
+        assert counts == {
+            'load_rows': 3,
+            'load_matriks': 3,
+            'CachedJudge': 1,
+            'analyze': 1,
+            'judge_pass': 1,
+        }
+    finally:
+        agent.clear_card_cache()
+
+
+def test_card_cache_invalidated_by_source_changes(monkeypatch):
+    rows = {'2': 'Metin v1. 1.500.000 USD bedelli.'}
+    matriks = {}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts)
+    agent.clear_card_cache()
+    try:
+        c0 = agent.extract_card('2')
+        assert counts['analyze'] == 1
+
+        rows['2'] = 'Metin v2. 1.500.000 USD bedelli.'  # (a) text correction
+        c1 = agent.extract_card('2')
+        assert c1 is not c0 and counts['analyze'] == 2
+
+        matriks['2'] = (1_500_000.0, 'USD', 40.0)  # (c) provider record added
+        c2 = agent.extract_card('2')
+        assert c2 is not c1 and counts['analyze'] == 3
+
+        matriks['2'] = (2_000_000.0, 'USD', 40.0)  # (b) provider value change
+        c3 = agent.extract_card('2')
+        assert c3 is not c2 and counts['analyze'] == 4
+
+        del matriks['2']  # (d) provider record removed
+        c4 = agent.extract_card('2')
+        assert c4 is not c3 and counts['analyze'] == 5
+    finally:
+        agent.clear_card_cache()
+
+
+def test_card_cache_text_change_same_six_fields_invalidates_history(monkeypatch):
+    from kap_triage import review_state
+    from kap_triage.analysis import defence
+
+    rows = {'2': 'İlk cümle: 1.500.000 USD tutarında sözleşme.'}
+    matriks = {'2': (1_500_000.0, 'USD', 40.0)}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts)
+    importance = {'score': 4, 'level': 'high', 'needs_review': True, 'reasons': []}
+    agent.clear_card_cache()
+    try:
+        c1 = agent.extract_card('2')
+        profiles = agent.search_profiles([hit(2)], {'2': rows['2']}, c1, importance, reviews={})
+        rec = {
+            **chat.answer_context({'explanations': profiles}),
+            'q': 'sözleşme?',
+            'a': 'cevap',
+            'at': '12:00',
+            'seconds': 0.1,
+            'intent': 'detail',
+            'error': False,
+        }
+        assert 'İlk cümle' in c1['source_sentence']
+        assert chat.answer_is_current(rec, saved={}, reviews={})
+
+        rows['2'] = 'Güncel metin: 1.500.000 USD tutarında sözleşme.'
+        c2 = agent.extract_card('2')
+        assert c2 is not c1 and counts['analyze'] == 2
+        assert 'Güncel metin' in c2['source_sentence']
+        assert review_state.extraction_id(c1) == review_state.extraction_id(c2)
+
+        monkeypatch.setattr(
+            defence, 'CachedJudge', lambda: (_ for _ in ()).throw(AssertionError('CachedJudge during history check'))
+        )
+        assert not chat.answer_is_current(rec, saved={}, reviews={})
+        html_out = chat.render_body([rec], saved_items=[], reviews={})
+        assert chat.STALE_ANSWER in html_out
+        assert counts['analyze'] == 2 and counts['judge_pass'] == 2 and counts['CachedJudge'] == 2
+    finally:
+        agent.clear_card_cache()
+
+
+def test_card_cache_source_change_without_reask_invalidates_history(monkeypatch):
+    from kap_triage.analysis import defence
+
+    rows = {'2': 'İlk cümle: 1.500.000 USD bedelli.'}
+    matriks = {}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts)
+    agent.clear_card_cache()
+    try:
+        c1 = agent.extract_card('2')
+        profiles = agent.search_profiles([hit(2)], {'2': rows['2']}, c1, {}, reviews={})
+        rec = chat.answer_context({'explanations': profiles})
+        assert chat.answer_is_current(rec, saved={}, reviews={})
+
+        rows['2'] = 'Sonradan değişen metin: 1.500.000 USD bedelli.'
+        monkeypatch.setattr(
+            defence, 'CachedJudge', lambda: (_ for _ in ()).throw(AssertionError('CachedJudge during history check'))
+        )
+        assert not chat.answer_is_current(rec, saved={}, reviews={})
+        assert counts['analyze'] == 1 and counts['judge_pass'] == 1 and counts['CachedJudge'] == 1
+    finally:
+        agent.clear_card_cache()
+
+
+def test_card_cache_unreadable_or_missing_source_fails_closed(monkeypatch):
+    from kap_triage.analysis import pipeline
+
+    rows = {'2': '1.500.000 USD bedelli.'}
+    matriks = {}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts)
+    agent.clear_card_cache()
+    try:
+        c1 = agent.extract_card('2')
+        profiles = agent.search_profiles([hit(2)], {'2': rows['2']}, c1, {}, reviews={})
+        rec = chat.answer_context({'explanations': profiles})
+        real_load_rows = pipeline.load_rows
+
+        def broken_load_rows(*_args, **_kwargs):
+            counts['load_rows'] += 1
+            raise duckdb.IOException('locked')
+
+        monkeypatch.setattr(pipeline, 'load_rows', broken_load_rows)
+        try:
+            agent.extract_card('2')
+            raise AssertionError('extract_card must raise when load_rows raises')
+        except duckdb.IOException:
+            pass
+        assert counts['analyze'] == 1
+        assert not chat.answer_is_current(rec, saved={}, reviews={})
+
+        monkeypatch.setattr(pipeline, 'load_rows', real_load_rows)
+        rows.clear()
+        assert not chat.answer_is_current(rec, saved={}, reviews={})
+        assert agent.extract_card('2') is None
+        assert agent.get_cached_card('2') is None
+    finally:
+        agent.clear_card_cache()
+
+
+def test_card_cache_races_fail_closed_and_keep_newer_entry(monkeypatch):
+    import threading
+
+    rows = {'2': 'Başlangıç metni: 1.500.000 USD.'}
+    matriks = {}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    mutated_once = False
+
+    def mutate_mid_call(text, **kwargs):
+        nonlocal mutated_once
+        if not mutated_once:
+            mutated_once = True
+            rows['2'] = 'Ara değişiklik: 1.500.000 USD.'
+        return dict(CARD)
+
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts, analyze_fn=mutate_mid_call)
+    agent.clear_card_cache()
+    try:
+        # 1. Source changes mid-call -> None, nothing cached, next call extracts new text
+        assert agent.extract_card('2') is None
+        assert agent.get_cached_card('2') is None
+        card = agent.extract_card('2')
+        assert card is not None and 'Ara değişiklik' in card['source_sentence']
+        assert agent.get_cached_card('2').data is card and counts['analyze'] == 2
+
+        # 2. Row deleted mid-call -> None and existing cache entry dropped
+        rows['2'] = 'Silinecek metin: 1.500.000 USD.'
+        deleted = False
+
+        def delete_mid_call(text, **kwargs):
+            nonlocal deleted
+            deleted = True
+            rows.pop('2', None)
+            return dict(CARD)
+
+        _patch_card_pipeline(monkeypatch, rows, matriks, counts, analyze_fn=delete_mid_call)
+        assert agent.extract_card('2') is None
+        assert deleted and agent.get_cached_card('2') is None
+
+        # 3. Deterministic interleaving: old input finishes after new input -> newer entry stays in cache
+        agent.clear_card_cache()
+        rows['2'] = 'Eski girdi: 1.500.000 USD.'
+        counts.update(analyze=0, judge_pass=0, CachedJudge=0)
+        t1_in_analyze = threading.Event()
+        t1_release = threading.Event()
+        results = {}
+
+        def gated_analyze(text, **kwargs):
+            if text.startswith('Eski girdi'):
+                t1_in_analyze.set()
+                assert t1_release.wait(timeout=5)
+                return {**CARD, 'subject': 'old'}
+            return {**CARD, 'subject': 'new'}
+
+        _patch_card_pipeline(monkeypatch, rows, matriks, counts, analyze_fn=gated_analyze)
+        th1 = threading.Thread(target=lambda: results.__setitem__('old', agent.extract_card('2')))
+        th1.start()
+        assert t1_in_analyze.wait(timeout=5)
+
+        rows['2'] = 'Yeni girdi: 1.500.000 USD.'
+        results['new'] = agent.extract_card('2')
+        t1_release.set()
+        th1.join(timeout=5)
+
+        assert results['old'] is None
+        assert results['new'] is not None and results['new']['subject'] == 'new'
+        assert agent.get_cached_card('2').data is results['new']
+        assert agent.extract_card('2') is results['new'] and counts['analyze'] == 2
+
+        # 4. Concurrent identical first requests -> first store wins
+        agent.clear_card_cache()
+        barrier = threading.Barrier(2)
+
+        def concurrent_analyze(text, **kwargs):
+            barrier.wait(timeout=5)
+            return dict(CARD)
+
+        _patch_card_pipeline(monkeypatch, rows, matriks, counts, analyze_fn=concurrent_analyze)
+        pair = []
+        threads = [threading.Thread(target=lambda: pair.append(agent.extract_card('2'))) for _ in range(2)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(timeout=5)
+        assert len(pair) == 2 and pair[0] is pair[1] and agent.get_cached_card('2').data is pair[0]
+    finally:
+        agent.clear_card_cache()
+
+
+def test_source_fingerprints_real_duckdb(monkeypatch, tmp_path):
+    from kap_triage import database as kapdb
+    from kap_triage.analysis import defence, pipeline
+
+    db = str(tmp_path / 'kap.duckdb')
+    kapdb.init_db(db)
+    with kapdb.open_writer(db) as con:
+        con.execute(
+            "INSERT INTO new_business (url, sym, date, cur, amount, tcmb_ex_rt) "
+            "VALUES ('https://www.kap.org.tr/tr/Bildirim/10', 'ASELS', DATE '2026-09-17', 'USD', 1500000.0, 40.0)"
+        )
+        con.execute(
+            "INSERT INTO disclosures (news_id, kap_url, symbol, published_at, aciklama) "
+            "VALUES ('10', 'https://www.kap.org.tr/tr/Bildirim/10', 'ASELS', TIMESTAMP '2026-09-17 10:00:00', 'Gerçek SQL test metni.')"
+        )
+    kapdb.release_coordination()
+
+    monkeypatch.setattr(pipeline, 'DB_PATH', db)
+    monkeypatch.setattr(defence, 'DB_PATH', db)
+    monkeypatch.setattr(
+        defence, 'CachedJudge', lambda: (_ for _ in ()).throw(AssertionError('CachedJudge must not run'))
+    )
+    fps = agent.source_fingerprints(['10', 'missing'])
+    assert len(fps['10']) == 64 and fps['missing'] is None
+
+
+def test_detail_answer_broadening_notice_and_render(monkeypatch):
+    import kap_triage.assistant.search as rag_search
+
+    scenarios = [
+        ('filtered_has_results', {'on_day': '2026-09-17'}, [hit(1), hit(2)], [], 1, 0),
+        ('filtered_empty_unfiltered_hits', {'on_day': '2026-09-17'}, [], [hit(1), hit(2)], 2, 1),
+        ('period_empty_unfiltered_hits', {'period': ('2026-09-01', '2026-09-30')}, [], [hit(1), hit(2)], 2, 1),
+        ('both_empty', {'on_day': '2026-09-17'}, [], [], 2, 1),
+        ('no_date_filter', {}, [], [], 1, 0),
+    ]
+
+    for name, date_kw, first_hits, fallback_hits, expected_calls, expected_notices in scenarios:
+        positions = {}
+        for mode, sources in (('cli', None), ('panel', {})):
+            calls = []
+            monkeypatch.setattr(rag_search, 'load_index', lambda: {'dummy': True})
+
+            def fake_search_question(_idx, q, *, symbol=None, k=5, on_day=None, period=None, **kw):
+                calls.append({'symbol': symbol, 'on_day': on_day, 'period': period, 'has_sources': 'sources' in kw})
+                if on_day is not None or period is not None:
+                    return list(first_hits)
+                return list(fallback_hits)
+
+            monkeypatch.setattr(rag_search, 'search_question', fake_search_question)
+            res = detail_answer(
+                'sözleşme süresi?',
+                symbol='ASELS',
+                extract=lambda _: dict(CARD),
+                card=True,
+                sources=sources,
+                **date_kw,
+            )
+            assert len(calls) == expected_calls, (name, mode, calls)
+            assert all(c['symbol'] == 'ASELS' for c in calls), (name, mode)
+            assert all(c['has_sources'] == (sources is not None) for c in calls), (name, mode)
+            if expected_calls == 2:
+                assert calls[0]['on_day'] == date_kw.get('on_day') and calls[0]['period'] == date_kw.get('period')
+                assert calls[1]['on_day'] is None and calls[1]['period'] is None
+            if fallback_hits:
+                assert [h['news_id'] for h in res['hits']] == [h['news_id'] for h in fallback_hits]
+
+            lines = res['text'].splitlines()
+            assert res['text'].count(agent.BROADENED_NOTICE) == expected_notices, (name, mode, res['text'])
+            if expected_notices:
+                positions[mode] = lines.index(agent.BROADENED_NOTICE)
+            if name == 'both_empty':
+                assert 'Bu soruya uygun bildirim bulunamadı.' in res['text']
+                assert res['text'].index(agent.BROADENED_NOTICE) < res['text'].index(
+                    'Bu soruya uygun bildirim bulunamadı.'
+                )
+            if sources is not None:
+                rec = {
+                    'q': 'sözleşme süresi?',
+                    'a': res['text'],
+                    'at': '12:00',
+                    'seconds': 0.1,
+                    'intent': 'detail',
+                    'error': False,
+                }
+                rendered = chat.render_body([rec], saved_items=[], reviews={})
+                assert rendered.count(agent.BROADENED_NOTICE) == expected_notices, (name, rendered)
+
+        if len(positions) == 2:
+            assert positions['cli'] == positions['panel']
+
+    # No index -> 0 calls, 0 notices
+    no_idx_calls = []
+    monkeypatch.setattr(rag_search, 'load_index', lambda: None)
+    monkeypatch.setattr(rag_search, 'search_question', lambda *a, **kw: no_idx_calls.append(1) or [])
+    for sources in (None, {}):
+        out = detail_answer('sözleşme süresi?', symbol='ASELS', on_day='2026-09-17', sources=sources)
+        assert out['text'] == NO_INDEX and not no_idx_calls and agent.BROADENED_NOTICE not in out['text']
+
+
+def test_rerank_wording_honesty_and_repo_scan(monkeypatch):
+    from pathlib import Path
+
+    hits = [hit(1), hit(2)]
+    monkeypatch.setattr(rag_index, 'load_index', lambda: {'dummy': True})
+    monkeypatch.setattr(rag_index, 'search_question', lambda *a, **kw: list(hits))
+    expected_search_footer = (
+        'Sonuçlar anlam benzerliğine göre sıralandı. Yeniden sıralama 20 soruluk Set D üzerinde seçildi; '
+        'aynı sette doğru bildirim ilk 5 sonuçta 20/20, ilk sırada 17/20 (bağımsız bir tahmin değil). '
+        'Yalnız gömme aramasıyla, bir kez kullanılan 48 soruda ilk 5 isabet 0,875. '
+        'KAP metnini okuyarak doğrulayın.'
+    )
+    expected_detail_footer = (
+        "Doğru bildirim ilk 5'te: seçimin yapıldığı 20 soruluk sette 20/20 (bağımsız bir tahmin değil). "
+        'KAP metnini okuyarak doğrulayın.'
+    )
+    monkeypatch.setattr(agent, 'search_profiles', lambda *a, **kw: [])
+    cli_search = tool_search({'question': 'radar', 'symbol': 'ASELS', 'query': 'radar'})
+    panel_search = tool_search({'question': 'radar', 'symbol': 'ASELS', 'query': 'radar', 'explain': True})['answer']
+    assert cli_search.strip().endswith(expected_search_footer)
+    assert panel_search.strip().endswith(expected_search_footer)
+
+    for sources in (None, {}):
+        detail_links = detail_answer(
+            'radar', symbol='ASELS', search=lambda q, s: list(hits), card=False, sources=sources
+        )['text']
+        assert detail_links.strip().endswith(expected_detail_footer)
+
+    assert FIELDS_NOTE.startswith('Tutar ve para birimi ölçüldü (bağımsız 100 bildirimde 1 sessiz hata);')
+
+    root = Path(agent.__file__).resolve().parents[1]
+    excluded = {
+        'reliability.py',
+        'reliability_data.py',
+        'ui.py',
+        'demo_render.py',
+        '__init__.py',
+    }
+    for folder in (root / 'assistant', root / 'web'):
+        for path in sorted(folder.glob('*.py')):
+            if folder.name == 'web' and path.name in excluded:
+                continue
+            text = path.read_text(encoding='utf-8')
+            assert 'Bağımsız 20' not in text and 'bağımsız testte' not in text, str(path)
+
+
+def test_extract_card_uses_fingerprinted_provider_and_two_matriks_reads(monkeypatch):
+    from kap_triage.analysis import defence
+
+    text = '1.500.000 USD bedelli sözleşme.'
+    p1 = (1_500_000.0, 'USD', 40.0)
+    p2 = (2_000_000.0, 'USD', 42.0)
+    rows = {'2': text}
+    matriks = {'2': p1}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    seen_providers = []
+
+    def capture_analyze(_text, **kwargs):
+        seen_providers.append(kwargs.get('matriks'))
+        return dict(CARD)
+
+    # 1. Sequential [P1, P2, P1] from load_matriks: analyze sees P1, post-check sees P2 != P1 and fails closed in 2 reads
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts, analyze_fn=capture_analyze)
+    seq = iter([p1, p2, p1])
+
+    def seq_matriks(_ids):
+        counts['load_matriks'] += 1
+        return {'2': next(seq)}
+
+    monkeypatch.setattr(defence, 'load_matriks', seq_matriks)
+    agent.clear_card_cache()
+    try:
+        assert agent.extract_card('2') is None
+        assert seen_providers == [p1]
+        assert counts['load_matriks'] == 2
+        assert agent.get_cached_card('2') is None
+
+        # 2. Live provider flips P1 -> P2 -> P1 around CachedJudge() construction: analyze STILL receives P1,
+        # load_matriks runs only twice (pre + post), and stored fingerprint equals fp(P1).
+        agent.clear_card_cache()
+        counts.update(load_rows=0, load_matriks=0, CachedJudge=0, analyze=0, judge_pass=0)
+        seen_providers.clear()
+        live_matriks = {'2': p1}
+
+        def flip_matriks(_ids):
+            counts['load_matriks'] += 1
+            return {'2': live_matriks['2']}
+
+        class FlipJudge:
+            def __init__(self):
+                counts['CachedJudge'] += 1
+                live_matriks['2'] = p2  # would have poisoned defence_context
+
+            def __call__(self, _sentence):
+                return 'fact'
+
+        def post_restore_analyze(_text, **kwargs):
+            seen_providers.append(kwargs.get('matriks'))
+            live_matriks['2'] = p1  # restored before post-check (ABA)
+            return dict(CARD)
+
+        _patch_card_pipeline(monkeypatch, rows, live_matriks, counts, analyze_fn=post_restore_analyze, judge_cls=FlipJudge)
+        monkeypatch.setattr(defence, 'load_matriks', flip_matriks)
+        card = agent.extract_card('2')
+        expected_fp = agent._card_fingerprint('2', text, p1)
+        entry = agent.get_cached_card('2')
+        assert card is not None
+        assert seen_providers == [p1]
+        assert counts['load_matriks'] == 2
+        assert entry is not None and entry.fingerprint == expected_fp and card.source_fp == expected_fp
+    finally:
+        agent.clear_card_cache()
+
+
+def test_evicted_live_card_keeps_source_fp_and_fails_current_check(monkeypatch):
+    import copy
+    import json
+
+    s1 = 'İlk sözleşme: 1.500.000 USD bedelli sözleşme.'
+    s2 = 'Değişmiş sözleşme: 2.000.000 USD bedelli sözleşme.'
+    rows = {'2': s1}
+    matriks = {'2': (1_500_000.0, 'USD', 40.0)}
+    counts = {'load_rows': 0, 'load_matriks': 0, 'CachedJudge': 0, 'analyze': 0, 'judge_pass': 0}
+    _patch_card_pipeline(monkeypatch, rows, matriks, counts)
+    importance = {'score': 4, 'level': 'high', 'needs_review': True, 'reasons': []}
+    expected_fp1 = agent._card_fingerprint('2', s1, matriks['2'])
+    agent.clear_card_cache()
+    try:
+        card_a = agent.extract_card('2')
+        assert card_a is not None and getattr(card_a, 'source_fp', None) == expected_fp1
+
+        # CardData dict & copy compatibility
+        dumped = json.dumps(card_a, sort_keys=True)
+        unpacked = {**card_a}
+        assert 'source_fp' not in json.loads(dumped)
+        assert dumped == json.dumps(unpacked, sort_keys=True) and type(unpacked) is dict and unpacked == card_a
+        assert card_a.copy().source_fp == expected_fp1 and copy.deepcopy(card_a).source_fp == expected_fp1
+
+        # Control: unchanged source and no second store -> cached=True, answer_is_current is True
+        ctrl_profiles = agent.search_profiles([hit(2)], {'2': s1}, card_a, importance, reviews={})
+        assert ctrl_profiles[0]['snapshot']['cached'] is True
+        assert ctrl_profiles[0]['snapshot']['source_fp'] == expected_fp1
+        assert chat.answer_is_current(chat.answer_context({'explanations': ctrl_profiles}), saved={}, reviews={})
+
+        # Concurrent overwrite simulation: S2 stored into cache before card_A enters search_profiles
+        rows['2'] = s2
+        card_b = agent.extract_card('2')
+        assert card_b is not card_a and agent.get_cached_card('2').data is card_b
+
+        evicted_profiles = agent.search_profiles([hit(2)], {'2': s2}, card_a, importance, reviews={})
+        snap = evicted_profiles[0]['snapshot']
+        assert snap['cached'] is False
+        assert snap['source_fp'] == expected_fp1
+        assert not chat.answer_is_current(chat.answer_context({'explanations': evicted_profiles}), saved={}, reviews={})
+    finally:
+        agent.clear_card_cache()

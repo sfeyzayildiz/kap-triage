@@ -609,17 +609,21 @@ def test_live_history_tracks_cached_extraction_and_saved_counterpart(changed, re
     hit = {key: item[key] for key in ('news_id', 'published_at', 'symbol', 'kap_url')}
     live = {key: value for key, value in item.items() if key != 'importance'}
     live['needs_review'] = False
-    cache = {'501': live}
-    monkeypatch.setattr(agent, '_CARDS', cache)
-    view = {**item['importance'], 'needs_review': False}
-    profiles = agent.search_profiles([hit], {}, live, view, reviews={})
-    context = chat.answer_context({'explanations': profiles})
-    assert chat.answer_is_current(context)
-    if changed == 'live':
-        cache['501'] = {**live, 'amount': 1.0}
-    else:
-        items[0] = flagged(amount=1.0)
-    assert not chat.answer_is_current(context)
+    agent.clear_card_cache()
+    monkeypatch.setattr(agent, 'source_fingerprints', lambda nids: {nid: 'fp-1' for nid in nids})
+    agent.set_cached_card('501', 'fp-1', live)
+    try:
+        view = {**item['importance'], 'needs_review': False}
+        profiles = agent.search_profiles([hit], {}, live, view, reviews={})
+        context = chat.answer_context({'explanations': profiles})
+        assert chat.answer_is_current(context)
+        if changed == 'live':
+            agent.set_cached_card('501', 'fp-1', {**live, 'amount': 1.0})
+        else:
+            items[0] = flagged(amount=1.0)
+        assert not chat.answer_is_current(context)
+    finally:
+        agent.clear_card_cache()
 
 
 # A4.1: live paths inherit a matching human reject (never a confirm), history tracks shown importance,
@@ -818,3 +822,35 @@ def test_empty_amount_is_shown_as_the_systems_reading():
     html_out = panel.render_item(pending, DAY, {})
     assert 'Tutar çıkarılamadı' in html_out and 'Tutar açıklanmadı' not in html_out
     assert 'tutar belirtilmedi' not in html_out
+
+
+def test_cached_live_card_keeps_hitl_reject_and_form_409_contract(review_session, monkeypatch):
+    client, _, log, documents = review_session
+    # 1. Decision form still returns 409 when the live source text changes before POST
+    fields = review_form(client)
+    documents['501'] = 'Değişmiş sentetik kaynak. 60.000.000 USD tutarında sözleşme.'
+    assert submit(client, fields).status_code == 409
+
+    # 2. Cached live card still inherits matching reject (never confirm)
+    pending_live = flagged()
+    agent.clear_card_cache()
+    monkeypatch.setattr(agent, 'source_fingerprints', lambda nids: {nid: 'fp-hitl' for nid in nids})
+    agent.set_cached_card('501', 'fp-hitl', pending_live)
+    try:
+        review_state.append_review(log, decision(pending_live, 'confirm'))
+        p_confirm = agent.search_profiles(
+            [hit_of(pending_live)], {}, pending_live, pending_live['importance'], reviews=panel.load_reviews()
+        )[0]
+        assert p_confirm['snapshot']['cached'] and p_confirm['snapshot']['source_fp'] == 'fp-hitl'
+        assert p_confirm['review_status'] == 'pending' and p_confirm['financial'] is None
+
+        clean_live = {**pending_live, 'needs_review': False, 'importance': {**pending_live['importance'], 'needs_review': False}}
+        agent.set_cached_card('501', 'fp-hitl', clean_live)
+        review_state.append_review(log, decision(clean_live, 'reject'))
+        p_reject = agent.search_profiles(
+            [hit_of(clean_live)], {}, clean_live, clean_live['importance'], reviews=panel.load_reviews()
+        )[0]
+        assert p_reject['snapshot']['cached'] and p_reject['snapshot']['source_fp'] == 'fp-hitl'
+        assert p_reject['review_status'] == 'rejected' and p_reject['financial'] is None
+    finally:
+        agent.clear_card_cache()
