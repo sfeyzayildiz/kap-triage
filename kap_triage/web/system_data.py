@@ -105,7 +105,7 @@ COLLECTION_HEALTH = (
     {
         'dimension': 'Başarısız ve kısmi toplama ayrımı',
         'mechanism': 'CollectionStatus çıkış kodları ve koşullu sabah listesi tetiklemesi (nightly.py)',
-        'parameters': 'OK = 0 · FAILED = 1 · PARTIAL = 3 · PRE_PULL_LOCK = 4',
+        'parameters': 'OK = 0 · FAILED = 1 · PARTIAL = 3 · PRE_PULL_LOCK = 4 · PULL_BUSY = 5',
         'behavior': (
             'Yalnızca OK (0) durumu run_morning() ve seal_day() adımlarını çalıştırır. PARTIAL ve FAILED '
             'yüksek öncelikli yerel uyarı üretip sıfır olmayan kodla durur; eksik veriden sabah listesi yayımlanmaz.'

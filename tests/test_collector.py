@@ -472,3 +472,249 @@ c.fetch_new_business(None, date(2026, 11, 9), date(2026, 11, 9))
     env['PYTHONPATH'] = str(Path(__file__).resolve().parents[1])
     out = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, env=env, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == 'https://nb.example.invalid/x/v1/new-business-api'
+
+
+# --- Phase 3B: pull lock, concurrent collectors, crash & transport failure boundaries ---
+
+
+def test_two_collectors_through_barrier_send_only_one_pull(tmp_path):
+    from contextlib import ExitStack
+    import time
+
+    from tests.pull_test_helpers import (
+        PROCESS_TIMEOUT,
+        REPO_ROOT,
+        read_request_log,
+        reap_child,
+        shim_env,
+        wait_for_file,
+        write_shim_config,
+    )
+
+    kapdb.init_db(str(tmp_path / 'kap.duckdb'))
+    req_log = tmp_path / 'requests.jsonl'
+    barrier = tmp_path / 'start'
+    ready_files = [tmp_path / 'ready-0', tmp_path / 'ready-1']
+    hold_ready = tmp_path / 'hold-ready'
+    hold_release = tmp_path / 'hold-release'
+    cfg = write_shim_config(
+        tmp_path,
+        request_log=str(req_log),
+        hold_ready=str(hold_ready),
+        hold_release=str(hold_release),
+        day=DAY.isoformat(),
+    )
+    script = """
+import sys, time
+from pathlib import Path
+from kap_triage.collect import collector
+
+barrier, ready, day = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+ready.touch()
+while not barrier.exists():
+    time.sleep(0.01)
+sys.argv = ['collector', '--start', day, '--end', day]
+raise SystemExit(int(collector.main()))
+"""
+    env = shim_env(tmp_path, cfg)
+    with ExitStack() as cleanup:
+        children = []
+        for rf in ready_files:
+            ch = subprocess.Popen(
+                [sys.executable, '-B', '-c', script, str(barrier), str(rf), DAY.isoformat()],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            cleanup.callback(reap_child, ch)
+            children.append(ch)
+        for rf in ready_files:
+            wait_for_file(rf)
+        barrier.touch()
+        wait_for_file(hold_ready)
+        deadline = time.monotonic() + PROCESS_TIMEOUT
+        while time.monotonic() < deadline and not any(ch.poll() is not None for ch in children):
+            time.sleep(0.01)
+        hold_release.touch()
+        outcomes = [(ch.communicate(timeout=PROCESS_TIMEOUT), ch.returncode) for ch in children]
+
+    rcs = sorted(rc for _, rc in outcomes)
+    assert rcs[0] == CollectionStatus.OK
+    assert rcs[1] in {collector.PRE_PULL_LOCK, collector.PULL_BUSY}
+
+    reqs = read_request_log(req_log)
+    assert len(reqs) == 3  # new-business + news/search + news/search/page
+    assert len({r['pid'] for r in reqs}) == 1
+    assert ' collector ' in (tmp_path / 'last_pull.txt').read_text(encoding='utf-8')
+    assert len((tmp_path / 'pull_log.txt').read_text(encoding='utf-8').splitlines()) == 1
+
+
+def test_collector_exits_pull_busy_when_another_process_holds_pull_lock(tmp_path):
+    from contextlib import ExitStack
+
+    from tests.pull_test_helpers import (
+        PROCESS_TIMEOUT,
+        REPO_ROOT,
+        read_request_log,
+        reap_child,
+        run_module,
+        shim_env,
+        wait_for_file,
+        write_shim_config,
+    )
+
+    kapdb.init_db(str(tmp_path / 'kap.duckdb'))
+    req_log = tmp_path / 'requests.jsonl'
+    lock_ready = tmp_path / 'lock-ready'
+    cfg = write_shim_config(tmp_path, request_log=str(req_log), day=DAY.isoformat())
+    holder_script = """
+import sys
+from pathlib import Path
+from kap_triage.collect.pull_guard import acquire_pull_lock
+
+acquire_pull_lock()
+Path(sys.argv[1]).touch()
+sys.stdin.read()
+"""
+    env = shim_env(tmp_path, cfg)
+    with ExitStack() as cleanup:
+        holder = subprocess.Popen(
+            [sys.executable, '-B', '-c', holder_script, str(lock_ready)],
+            cwd=REPO_ROOT,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        cleanup.callback(reap_child, holder)
+        wait_for_file(lock_ready)
+
+        res = run_module('kap_triage.collect.collector', ['--start', DAY.isoformat(), '--end', DAY.isoformat()], env)
+        holder.communicate(input='', timeout=PROCESS_TIMEOUT)
+
+    assert res.returncode == collector.PULL_BUSY
+    assert 'another pull is running' in res.stderr
+    assert read_request_log(req_log) == []
+    assert not (tmp_path / 'last_pull.txt').exists()
+    assert not (tmp_path / 'pull_log.txt').exists()
+
+
+def test_collector_stops_before_requests_on_log_append_failure_keeping_marker(tmp_path):
+    from tests.pull_test_helpers import read_request_log, run_module, shim_env, write_shim_config
+
+    kapdb.init_db(str(tmp_path / 'kap.duckdb'))
+    (tmp_path / 'pull_log.txt').mkdir()  # forces OSError on log append after marker is published
+    req_log = tmp_path / 'requests.jsonl'
+    cfg = write_shim_config(tmp_path, request_log=str(req_log), day=DAY.isoformat())
+
+    res = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(tmp_path, cfg),
+    )
+
+    assert res.returncode == CollectionStatus.FAILED
+    assert read_request_log(req_log) == []
+    assert (tmp_path / 'last_pull.txt').exists()
+    assert ' collector ' in (tmp_path / 'last_pull.txt').read_text(encoding='utf-8')
+
+
+def test_collector_kill_before_vs_after_reservation(tmp_path):
+    from tests.pull_test_helpers import read_request_log, run_module, shim_env, write_shim_config
+
+    # (a) Killed right before claim(): no marker -> later run succeeds.
+    dir_a = tmp_path / 'before_claim'
+    dir_a.mkdir()
+    kapdb.init_db(str(dir_a / 'kap.duckdb'))
+    req_a = dir_a / 'requests.jsonl'
+    cfg_kill_before = write_shim_config(
+        dir_a, name='kill_before.json', request_log=str(req_a), day=DAY.isoformat(), kill_before_claim=True
+    )
+    cfg_normal_a = write_shim_config(dir_a, name='normal.json', request_log=str(req_a), day=DAY.isoformat())
+
+    killed = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(dir_a, cfg_kill_before),
+    )
+    assert killed.returncode == 99
+    assert not (dir_a / 'last_pull.txt').exists()
+    assert read_request_log(req_a) == []
+
+    recovered = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(dir_a, cfg_normal_a),
+    )
+    assert recovered.returncode == CollectionStatus.OK, recovered.stderr
+    assert len(read_request_log(req_a)) == 3
+    assert (dir_a / 'last_pull.txt').exists()
+    assert len((dir_a / 'pull_log.txt').read_text(encoding='utf-8').splitlines()) == 1
+
+    # (b) Killed right after claim() and before the first request: marker stays -> same-day rerun is refused.
+    dir_b = tmp_path / 'after_claim'
+    dir_b.mkdir()
+    kapdb.init_db(str(dir_b / 'kap.duckdb'))
+    req_b = dir_b / 'requests.jsonl'
+    cfg_kill_after = write_shim_config(
+        dir_b, name='kill_after.json', request_log=str(req_b), day=DAY.isoformat(), kill_after_claim=True
+    )
+    cfg_normal_b = write_shim_config(dir_b, name='normal.json', request_log=str(req_b), day=DAY.isoformat())
+
+    killed_after = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(dir_b, cfg_kill_after),
+    )
+    assert killed_after.returncode == 99
+    assert (dir_b / 'last_pull.txt').exists()
+    assert len((dir_b / 'pull_log.txt').read_text(encoding='utf-8').splitlines()) == 1
+    assert read_request_log(req_b) == []
+
+    rerun = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(dir_b, cfg_normal_b),
+    )
+    assert rerun.returncode == CollectionStatus.FAILED
+    assert 'already pulled today' in rerun.stderr
+    assert read_request_log(req_b) == []
+
+
+@pytest.mark.parametrize(
+    ('raise_on_call', 'expected_status', 'expected_reqs'),
+    [(1, CollectionStatus.FAILED, 1), (2, CollectionStatus.PARTIAL, 2)],
+    ids=['fail-on-first-request', 'partial-on-second-request'],
+)
+def test_transport_error_after_request_keeps_marker_and_blocks_rerun(
+    tmp_path, raise_on_call, expected_status, expected_reqs
+):
+    from tests.pull_test_helpers import read_request_log, run_module, shim_env, write_shim_config
+
+    kapdb.init_db(str(tmp_path / 'kap.duckdb'))
+    req_log = tmp_path / 'requests.jsonl'
+    cfg_fail = write_shim_config(
+        tmp_path, name='fail.json', request_log=str(req_log), day=DAY.isoformat(), raise_on_call=raise_on_call
+    )
+    cfg_ok = write_shim_config(tmp_path, name='ok.json', request_log=str(req_log), day=DAY.isoformat())
+
+    first = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(tmp_path, cfg_fail),
+    )
+    assert first.returncode == expected_status
+    assert len(read_request_log(req_log)) == expected_reqs
+    assert (tmp_path / 'last_pull.txt').exists()
+
+    second = run_module(
+        'kap_triage.collect.collector',
+        ['--start', DAY.isoformat(), '--end', DAY.isoformat()],
+        shim_env(tmp_path, cfg_ok),
+    )
+    assert second.returncode == CollectionStatus.FAILED
+    assert 'already pulled today' in second.stderr
+    assert len(read_request_log(req_log)) == expected_reqs

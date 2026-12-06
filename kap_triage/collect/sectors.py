@@ -93,7 +93,7 @@ def pull():
 
     matriks.load_env()
     headers = matriks.auth_headers()
-    from kap_triage.collect.pull_guard import AlreadyPulled, claim
+    from kap_triage.collect.pull_guard import AlreadyPulled, MarkerCorrupt, PullBusy, acquire_pull_lock, claim
 
     try:
         require_not_in_maintenance(DB_PATH)
@@ -101,8 +101,9 @@ def pull():
     except (DatabaseLocked, DatabaseUnavailable) as e:
         sys.exit(str(e))
     try:
+        acquire_pull_lock()
         claim('sectors', after=('prices',))  # one pull per day; sectors follow the price pull in the same session
-    except AlreadyPulled as e:
+    except (AlreadyPulled, MarkerCorrupt, PullBusy, OSError) as e:
         sys.exit(str(e))
     os.makedirs(RAW_DIR, exist_ok=True)
     for name, (path, params) in REQUESTS.items():

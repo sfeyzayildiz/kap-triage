@@ -15,6 +15,7 @@ from kap_triage import database
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROCESS_TIMEOUT = 20  # generous for loaded CI runners; the tests finish in about a second
+OPERATIONAL_TABLES = {'new_business', 'disclosures', 'daily_bars', 'symbol_sectors'}
 
 
 @pytest.fixture(params=[database.open_writer, database.open_reader], ids=['writer', 'reader'])
@@ -97,14 +98,14 @@ def test_init_creates_core_tables_and_check_reports_counts(tmp_path):
 
     assert database.init_db(path) == path
     with closing(database.open_reader(path)) as con:
-        assert database.tables(con) == set(database.CORE_TABLES)
+        assert database.tables(con) == OPERATIONAL_TABLES
     ok, message = database.check(path)
     assert ok is True
     assert 'database empty' in message
     assert 'new_business=0 disclosures=0' in message
 
     with closing(database.open_writer(path)) as con:
-        assert database.tables(con) == set(database.CORE_TABLES)
+        assert database.tables(con) == OPERATIONAL_TABLES
         con.execute("INSERT INTO disclosures (news_id) VALUES ('synthetic-1')")
     ok, message = database.check(path)
     assert ok is True
@@ -192,7 +193,7 @@ else:
 
     assert sorted(outcomes) == ['EXISTS'] * 5 + ['OK']
     with closing(database.open_reader(str(path))) as con:
-        assert database.tables(con) == set(database.CORE_TABLES)
+        assert database.tables(con) == OPERATIONAL_TABLES
     assert not list(tmp_path.glob('.kap.duckdb.init-*'))
 
 
@@ -232,7 +233,7 @@ with duckdb.connect(sys.argv[1], read_only=False):
         assert child.returncode == 0, stderr
 
     with closing(database.open_writer(path)) as con:
-        assert database.tables(con) == set(database.CORE_TABLES)
+        assert database.tables(con) == OPERATIONAL_TABLES
 
 
 def test_reader_and_writer_recover_committed_row_from_crash_wal(tmp_path):
@@ -737,7 +738,7 @@ def test_guard_cleanup_on_normal_open_with_and_without_crash_wal(tmp_path):
     clean = tmp_path / 'clean.duckdb'
     database.init_db(str(clean))
     with closing(database.open_writer(str(clean))) as con:
-        assert database.tables(con) == set(database.CORE_TABLES)
+        assert database.tables(con) == OPERATIONAL_TABLES
     assert not list(tmp_path.glob('clean.duckdb.wal.guard-*'))
     database.release_coordination()
 
@@ -786,7 +787,7 @@ def test_held_identities_fallback_when_dev_fd_unavailable(tmp_path, monkeypatch)
 
     with closing(database.open_writer(str(a))) as con:
         assert database.file_identity(str(a)) in database.held_identities()
-        assert database.tables(con) == set(database.CORE_TABLES)
+        assert database.tables(con) == OPERATIONAL_TABLES
     database.release_coordination()
 
     real_connect = duckdb.connect
@@ -996,3 +997,67 @@ def test_prices_and_sectors_load_refuse_under_maintenance(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, 'argv', ['sectors', '--load'])
     with pytest.raises(SystemExit, match='database maintenance'):
         sectors.main()
+
+
+def test_operational_schema_matches_prices_and_sectors_definitions():
+    from kap_triage.collect import prices, sectors
+
+    with closing(duckdb.connect(':memory:')) as from_schema_sql, closing(duckdb.connect(':memory:')) as from_modules:
+        from_schema_sql.execute(database.SCHEMA_PATH.read_text(encoding='utf-8'))
+        from_modules.execute(prices.SCHEMA)
+        from_modules.execute(sectors.SCHEMA)
+
+        assert database.tables(from_schema_sql) == OPERATIONAL_TABLES
+        for table in ('daily_bars', 'symbol_sectors'):
+            left = from_schema_sql.execute(f'DESCRIBE {table}').fetchall()
+            right = from_modules.execute(f'DESCRIBE {table}').fetchall()
+            assert left == right
+            assert any(col[3] == 'PRI' for col in left)
+
+
+def test_legacy_two_table_database_gains_missing_tables_on_collector_run(tmp_path):
+    from tests.pull_test_helpers import run_module, shim_env, write_shim_config
+
+    db_path = tmp_path / 'kap.duckdb'
+    with closing(duckdb.connect(str(db_path))) as con:
+        con.execute("""
+            CREATE TABLE new_business (
+                url VARCHAR PRIMARY KEY, sym VARCHAR, date DATE, cur VARCHAR, amount DOUBLE,
+                description VARCHAR, per INTEGER, rt DOUBLE, shf_ret DOUBLE, tcmb_ex_rt DOUBLE,
+                cum_rt DOUBLE, mar_val_rt DOUBLE, fetched_at TIMESTAMP DEFAULT current_timestamp
+            );
+            CREATE TABLE disclosures (
+                news_id VARCHAR PRIMARY KEY, kap_url VARCHAR, headline VARCHAR, symbol VARCHAR,
+                published_at TIMESTAMP, is_update BOOLEAN, is_correction BOOLEAN,
+                form_json VARCHAR, aciklama VARCHAR, fetched_at TIMESTAMP DEFAULT current_timestamp
+            );
+        """)
+        con.execute(
+            'INSERT INTO new_business (url, sym, date, cur, amount) '
+            "VALUES ('https://www.kap.org.tr/Bildirim/100001', 'LEGACY', '2026-10-01', 'TRY', 12345.0)"
+        )
+        con.execute(
+            'INSERT INTO disclosures (news_id, kap_url, symbol, published_at) '
+            "VALUES ('legacy-1', 'https://www.kap.org.tr/Bildirim/100001', 'LEGACY', '2026-10-01 09:00:00')"
+        )
+
+    with closing(database.open_reader(str(db_path))) as con:
+        assert database.tables(con) == set(database.CORE_TABLES)
+
+    cfg = write_shim_config(tmp_path, day='2026-11-09')
+    res = run_module(
+        'kap_triage.collect.collector',
+        ['--start', '2026-11-09', '--end', '2026-11-09'],
+        shim_env(tmp_path, cfg),
+    )
+    assert res.returncode == 0, res.stderr
+
+    with closing(database.open_reader(str(db_path))) as con:
+        assert database.tables(con) == OPERATIONAL_TABLES
+        assert con.execute('SELECT count(*) FROM daily_bars').fetchone()[0] == 0
+        assert con.execute('SELECT count(*) FROM symbol_sectors').fetchone()[0] == 0
+        assert con.execute("SELECT sym, amount FROM new_business WHERE url LIKE '%100001'").fetchall() == [
+            ('LEGACY', 12345.0)
+        ]
+        assert con.execute("SELECT news_id FROM disclosures WHERE symbol='LEGACY'").fetchall() == [('legacy-1',)]
+        assert con.execute("SELECT news_id FROM disclosures WHERE symbol='SYNT'").fetchall() == [('syn-news-1',)]

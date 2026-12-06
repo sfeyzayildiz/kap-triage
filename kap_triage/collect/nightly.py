@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from kap_triage.collect import matriks
-from kap_triage.collect.collector import CollectionStatus, PRE_PULL_LOCK
+from kap_triage.collect.collector import CollectionStatus, PRE_PULL_LOCK, PULL_BUSY
 from kap_triage.collect.pull_guard import pulled_today
 from kap_triage.database import DatabaseLocked, is_lock_error, open_reader, require_not_in_maintenance
 from kap_triage.settings import settings
@@ -165,6 +165,9 @@ def run_collector(start, end):
     print(r.stderr, end='', file=sys.stderr, flush=True)
     if r.returncode == PRE_PULL_LOCK:
         raise PrePullLock(r.stderr.strip() or 'Collector database is locked')
+    if r.returncode == PULL_BUSY:
+        print(f'[{ts()}] Collector refused: another pull is running (exit {PULL_BUSY})', file=sys.stderr, flush=True)
+        return CollectionStatus.FAILED
     if r.returncode == CollectionStatus.OK:
         return CollectionStatus.OK
     if r.returncode == CollectionStatus.PARTIAL:

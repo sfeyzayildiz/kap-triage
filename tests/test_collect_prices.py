@@ -99,3 +99,152 @@ def test_pull_refuses_under_maintenance_before_claim(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match='database maintenance'):
         prices.main()
     claim.assert_not_called()
+
+
+def _init_price_db(tmp_path, symbols):
+    from kap_triage import database as kapdb
+
+    db = tmp_path / 'kap.duckdb'
+    kapdb.init_db(str(db))
+    with kapdb.open_writer(str(db)) as con:
+        for i, sym in enumerate(symbols, 1):
+            con.execute(
+                'INSERT INTO disclosures (news_id, symbol, published_at) VALUES (?, ?, ?)',
+                (f'n-{i}', sym, '2026-11-09 10:00:00'),
+            )
+    kapdb.release_coordination()
+    return db
+
+
+def test_two_price_pulls_through_barrier_never_request_same_symbol_twice(tmp_path):
+    from contextlib import ExitStack
+    import subprocess
+    import sys
+
+    from tests.pull_test_helpers import (
+        PROCESS_TIMEOUT,
+        REPO_ROOT,
+        read_request_log,
+        reap_child,
+        shim_env,
+        wait_for_file,
+        write_shim_config,
+    )
+
+    _init_price_db(tmp_path, ['AAA', 'BBB', 'CCC'])
+    req_log = tmp_path / 'requests.jsonl'
+    barrier = tmp_path / 'start'
+    ready_files = [tmp_path / 'ready-0', tmp_path / 'ready-1']
+    hold_ready = tmp_path / 'hold-ready'
+    hold_release = tmp_path / 'hold-release'
+    cfg = write_shim_config(
+        tmp_path,
+        request_log=str(req_log),
+        hold_ready=str(hold_ready),
+        hold_release=str(hold_release),
+        allow_window=True,
+    )
+    script = """
+import sys, time
+from pathlib import Path
+from kap_triage.collect import prices
+
+barrier, ready = Path(sys.argv[1]), Path(sys.argv[2])
+ready.touch()
+while not barrier.exists():
+    time.sleep(0.01)
+sys.argv = ['prices', '--pull', '--yes']
+prices.main()
+"""
+    env = shim_env(tmp_path, cfg)
+    with ExitStack() as cleanup:
+        children = []
+        for rf in ready_files:
+            ch = subprocess.Popen(
+                [sys.executable, '-B', '-c', script, str(barrier), str(rf)],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            cleanup.callback(reap_child, ch)
+            children.append(ch)
+        for rf in ready_files:
+            wait_for_file(rf)
+        barrier.touch()
+        # Wait until the winner enters its first request while holding pull.lock, then wait until loser exits busy.
+        wait_for_file(hold_ready)
+        loser_exited = False
+        import time
+
+        deadline = time.monotonic() + PROCESS_TIMEOUT
+        while time.monotonic() < deadline:
+            if any(ch.poll() is not None for ch in children):
+                loser_exited = True
+                break
+            time.sleep(0.01)
+        assert loser_exited, 'second price pull did not exit busy while first held pull.lock'
+        hold_release.touch()
+        results = [(ch.communicate(timeout=PROCESS_TIMEOUT), ch.returncode) for ch in children]
+
+    rcs = sorted(rc for _, rc in results)
+    assert rcs == [0, 1]
+    loser_stderr = [err for (_, err), rc in results if rc != 0][0]
+    assert 'another pull is running' in loser_stderr
+
+    reqs = read_request_log(req_log)
+    requested_symbols = [r['params']['symbol'] for r in reqs]
+    assert len(requested_symbols) == 4
+    assert sorted(requested_symbols) == ['AAA', 'BBB', 'CCC', 'XU100']
+    assert len({r['pid'] for r in reqs}) == 1
+    assert len((tmp_path / 'pull_log.txt').read_text(encoding='utf-8').splitlines()) == 1
+    manifest_lines = (tmp_path / 'raw_bars' / '_manifest.jsonl').read_text(encoding='utf-8').splitlines()
+    assert len(manifest_lines) == 4
+
+
+def test_price_resume_after_mid_run_crash_repeats_at_most_one_symbol(tmp_path):
+    from tests.pull_test_helpers import read_request_log, run_module, shim_env, write_shim_config
+
+    _init_price_db(tmp_path, ['AAA', 'BBB', 'CCC'])
+    req_log = tmp_path / 'requests.jsonl'
+    crash_marker = tmp_path / 'crashed-once'
+    cfg = write_shim_config(
+        tmp_path,
+        request_log=str(req_log),
+        crash_on_symbol='CCC',
+        crash_marker=str(crash_marker),
+        allow_window=True,
+    )
+    env = shim_env(tmp_path, cfg)
+
+    first = run_module('kap_triage.collect.prices', ['--pull', '--yes'], env)
+    assert first.returncode == 99
+    assert crash_marker.exists()
+
+    # AAA and BBB were durably fsynced into the manifest before the crash on CCC.
+    manifest_after_crash = [
+        json.loads(line)['symbol']
+        for line in (tmp_path / 'raw_bars' / '_manifest.jsonl').read_text(encoding='utf-8').splitlines()
+    ]
+    assert manifest_after_crash == ['AAA', 'BBB']
+
+    resumed = run_module('kap_triage.collect.prices', ['--pull', '--yes'], env)
+    assert resumed.returncode == 0, resumed.stderr
+
+    reqs = read_request_log(req_log)
+    counts = {}
+    for r in reqs:
+        sym = r['params']['symbol']
+        counts[sym] = counts.get(sym, 0) + 1
+    assert counts == {'AAA': 1, 'BBB': 1, 'CCC': 2, 'XU100': 1}
+    assert sum(v > 1 for v in counts.values()) == 1
+
+    final_manifest = [
+        json.loads(line)
+        for line in (tmp_path / 'raw_bars' / '_manifest.jsonl').read_text(encoding='utf-8').splitlines()
+    ]
+    assert [m['symbol'] for m in final_manifest] == ['AAA', 'BBB', 'CCC', 'XU100']
+    assert all(m['status'] == 'ok' for m in final_manifest)
+    log_lines = (tmp_path / 'pull_log.txt').read_text(encoding='utf-8').splitlines()
+    assert len(log_lines) == 2 and all(' prices ' in line for line in log_lines)

@@ -26,7 +26,7 @@ from bs4 import BeautifulSoup
 
 from kap_triage.collect import matriks
 from kap_triage.collect.matriks import token
-from kap_triage.collect.pull_guard import AlreadyPulled, claim
+from kap_triage.collect.pull_guard import AlreadyPulled, MarkerCorrupt, PullBusy, acquire_pull_lock, claim
 from kap_triage.database import DatabaseLocked, DatabaseUnavailable, open_writer_identity, require_identity
 from kap_triage.settings import settings
 
@@ -54,9 +54,12 @@ class CollectionStatus(IntEnum):
     PARTIAL = 3
 
 
-# This exit code is reserved for DuckDB lock contention before claim() and any vendor request
-# (kap_triage.database.DatabaseLocked). A missing, unreadable or uninitialized database is FAILED, also before claim().
+# Reserved pre-pull exit codes before claim() and any vendor request:
+# - PRE_PULL_LOCK (4): DuckDB lock contention (kap_triage.database.DatabaseLocked); nightly retries.
+# - PULL_BUSY (5): another pull already holds pull.lock (pull_guard.PullBusy); nightly fails without retry.
+# A missing, unreadable, uninitialized, maintenance, or corrupt-marker error is FAILED, also before claim().
 PRE_PULL_LOCK = 4
+PULL_BUSY = 5
 
 
 def get(path, params, base=None):
@@ -332,8 +335,16 @@ def main():
             print(exc, file=sys.stderr)
             return CollectionStatus.FAILED
         try:
-            claim('collector')  # after the DB lock, right before the first request
-        except AlreadyPulled as exc:
+            acquire_pull_lock()  # after DuckDB writer/coord locks, right before claim(); held until exit
+        except PullBusy as exc:
+            print(exc, file=sys.stderr)
+            return PULL_BUSY
+        try:
+            claim('collector')  # after the DB lock and pull lock, right before the first request
+        except PullBusy as exc:
+            print(exc, file=sys.stderr)
+            return PULL_BUSY
+        except (AlreadyPulled, MarkerCorrupt, OSError) as exc:
             print(exc, file=sys.stderr)
             return CollectionStatus.FAILED
 

@@ -25,10 +25,12 @@ Precondition and POSIX lock rule:
   descriptors may touch the database inode. Maintenance coordination uses a separate sibling file (`kap.duckdb.coord`).
 
 Rules:
-- `python main.py init-db` is the only way to create the database. It builds the schema in a temporary file in the
+- `python main.py init-db` is the only way to create the database. It builds the full four-table operational schema
+  (`new_business`, `disclosures`, `daily_bars`, `symbol_sectors`) from `schema.sql` in a temporary file in the
   same folder and publishes it with `os.link`, which fails when the name exists: an existing database, or one published
   at the same moment by another init, is never overwritten, and nobody sees a half-built file. `init-db` is allowed
-  under maintenance because it is publish-only.
+  under maintenance because it is publish-only. (`CORE_TABLES` remains `('new_business', 'disclosures')`, so legacy
+  two-table databases stay valid and gain any missing operational tables additively on the next collector run.)
 - `open_writer` / `open_writer_identity` canonicalize the path once (`os.path.realpath`), verify the file exists,
   acquire the shared coordination lock and check the maintenance marker, guard any `.wal` via hard link, connect to the
   canonical path, and verify exact inode ownership (`realpath`, `stat`, newly opened descriptor in `held_identities()`,
@@ -465,9 +467,10 @@ def _remove(path):
 
 
 def init_db(path=None):
-    """Create the database with the schema, never replacing anything. Returns the path. Raises DatabaseExists.
-    May run under maintenance because it is publish-only (os.link never overwrites). A WAL appearing after the
-    pre-link re-check is non-destructive because DuckDB refuses a foreign WAL on next open."""
+    """Create the database with the complete four-table schema from schema.sql, never replacing anything.
+    Returns the path. Raises DatabaseExists. May run under maintenance because it is publish-only (os.link never
+    overwrites). A WAL appearing after the pre-link re-check is non-destructive because DuckDB refuses a foreign WAL
+    on next open."""
     path = path or default_path()
     wal = path + '.wal'
     if os.path.lexists(path):

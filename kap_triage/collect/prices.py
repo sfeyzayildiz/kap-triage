@@ -123,13 +123,14 @@ def pull(symbols, start, end):
         require_not_in_maintenance(DB_PATH)
     except DatabaseUnavailable as e:
         raise StopPull(str(e)) from e
-    os.makedirs(RAW_DIR, exist_ok=True)
-    from kap_triage.collect.pull_guard import AlreadyPulled, claim
+    from kap_triage.collect.pull_guard import AlreadyPulled, MarkerCorrupt, PullBusy, acquire_pull_lock, claim
 
     try:
+        acquire_pull_lock()
         claim('prices', resume=True)  # one pull per day; a re-run after a failure resumes the same session
-    except AlreadyPulled as e:
-        raise StopPull(str(e))
+    except (AlreadyPulled, MarkerCorrupt, PullBusy, OSError) as e:
+        raise StopPull(str(e)) from e
+    os.makedirs(RAW_DIR, exist_ok=True)
     done = done_symbols(read_manifest(), end)
     todo = [s for s in symbols if s not in done]
     print(f'symbols={len(symbols)} already_ok={len(done & set(symbols))} to_pull={len(todo)}')
@@ -159,6 +160,8 @@ def pull(symbols, start, end):
                 else:
                     with open(f'{RAW_DIR}/{sym}.json', 'w') as f:
                         json.dump(bars, f)
+                        f.flush()
+                        os.fsync(f.fileno())
                     n = len(bars)
                     status = 'ok' if n else 'empty'
                     stats['ok' if n else 'empty'] += 1
@@ -177,6 +180,7 @@ def pull(symbols, start, end):
                 + '\n'
             )
             man.flush()
+            os.fsync(man.fileno())
             if i % 25 == 0:
                 print(f'  {i}/{len(todo)}')
     print(' '.join(f'{k}={v}' for k, v in stats.items()))

@@ -33,3 +33,27 @@ CREATE TABLE IF NOT EXISTS disclosures (
 
 CREATE INDEX IF NOT EXISTS idx_disclosures_kap_url ON disclosures(kap_url);
 CREATE INDEX IF NOT EXISTS idx_new_business_sym_date ON new_business(sym,date);
+
+-- 3) Daily price bars from Matriks (prices.py)
+CREATE TABLE IF NOT EXISTS daily_bars (
+    symbol           VARCHAR,
+    date             DATE,
+    open             DOUBLE,
+    high             DOUBLE,
+    low              DOUBLE,
+    close            DOUBLE,
+    volume           DOUBLE,
+    total_quantity   DOUBLE,
+    weighted_average DOUBLE,
+    time_ms          BIGINT,
+    PRIMARY KEY (symbol, date)
+);
+
+-- 4) Symbol-to-sector mapping from Matriks (sectors.py)
+CREATE TABLE IF NOT EXISTS symbol_sectors (
+    symbol          VARCHAR PRIMARY KEY,
+    sector_id       INTEGER,
+    sector          VARCHAR,
+    sector_name     VARCHAR,
+    sector_name_en  VARCHAR
+);

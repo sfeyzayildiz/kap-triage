@@ -85,10 +85,12 @@ def test_nightly_only_lists_after_ok(monkeypatch, code):
 
 
 def test_reserved_pre_pull_lock_still_retries(monkeypatch):
-    runner = Mock(side_effect=[
-        subprocess.CompletedProcess([], PRE_PULL_LOCK, '', 'Could not set lock\nAdditional DuckDB diagnostics'),
-        subprocess.CompletedProcess([], CollectionStatus.PARTIAL, '', 'Could not set lock'),
-    ])
+    runner = Mock(
+        side_effect=[
+            subprocess.CompletedProcess([], PRE_PULL_LOCK, '', 'Could not set lock\nAdditional DuckDB diagnostics'),
+            subprocess.CompletedProcess([], CollectionStatus.PARTIAL, '', 'Could not set lock'),
+        ]
+    )
     monkeypatch.setattr(nightly.subprocess, 'run', runner)
     sleep = Mock()
     monkeypatch.setattr(nightly.time, 'sleep', sleep)
@@ -198,7 +200,9 @@ def test_children_get_this_process_data_dir(monkeypatch):
     monkeypatch.setattr(nightly.subprocess, 'run', runner)
     nightly.run_collector(date(2026, 11, 9), date(2026, 11, 9))
     assert runner.call_args.kwargs['env']['KAP_DATA_DIR'] == str(nightly.settings.data_dir)
-    morning = Mock(return_value=subprocess.CompletedProcess([], 0, 'disclosures=0 look_first=0 flagged=0 run_errors=0', ''))
+    morning = Mock(
+        return_value=subprocess.CompletedProcess([], 0, 'disclosures=0 look_first=0 flagged=0 run_errors=0', '')
+    )
     run('2026-11-09', Mock(), runner=morning, sealer=lambda day: '')
     assert morning.call_args.kwargs['env']['KAP_DATA_DIR'] == str(nightly.settings.data_dir)
 
@@ -239,6 +243,76 @@ def test_maintenance_fails_nightly_before_network_and_counts(monkeypatch, tmp_pa
     network.assert_not_called()
     runner.assert_not_called()
     notify.assert_called_once_with('KAP collector FAILED', nightly.FAILURE_HINT, 'high')
+
+
+def test_corrupt_marker_sends_failed_not_skipped_with_zero_requests(monkeypatch, tmp_path):
+    from kap_triage.collect import pull_guard
+
+    marker = tmp_path / 'last_pull.txt'
+    marker.write_bytes(b'corrupt-marker-line')
+    monkeypatch.setattr(nightly, 'pulled_today', lambda: pull_guard.pulled_today(path=marker))
+    counts, network, runner, notify = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(nightly, 'counts', counts)
+    monkeypatch.setattr(nightly, 'wait_for_network', network)
+    monkeypatch.setattr(nightly.subprocess, 'run', runner)
+    monkeypatch.setattr(nightly, 'notify', notify)
+
+    with pytest.raises(pull_guard.MarkerCorrupt):
+        nightly.main([])
+
+    counts.assert_not_called()
+    network.assert_not_called()
+    runner.assert_not_called()
+    notify.assert_called_once_with('KAP collector FAILED', nightly.FAILURE_HINT, 'high')
+    assert marker.read_bytes() == b'corrupt-marker-line'
+
+
+def test_pull_busy_fails_immediately_without_lock_retry(monkeypatch, capsys):
+    from kap_triage.collect.collector import PULL_BUSY
+
+    runner = Mock(return_value=subprocess.CompletedProcess([], PULL_BUSY, '', 'another pull is running\n'))
+    sleep, notify = Mock(), Mock()
+    monkeypatch.setattr(nightly, 'pulled_today', Mock(return_value=None))
+    monkeypatch.setattr(nightly, 'check_data_dir', Mock())
+    monkeypatch.setattr(nightly, 'require_not_in_maintenance', Mock())
+    monkeypatch.setattr(nightly.matriks, 'collector_hosts', Mock(return_value=('localhost',)))
+    monkeypatch.setattr(nightly, 'counts', Mock(return_value=(0, 0)))
+    monkeypatch.setattr(nightly, 'wait_for_network', Mock())
+    monkeypatch.setattr(nightly.subprocess, 'run', runner)
+    monkeypatch.setattr(nightly.time, 'sleep', sleep)
+    monkeypatch.setattr(nightly, 'notify', notify)
+
+    with pytest.raises(RuntimeError, match='Collector subprocess failed'):
+        nightly.main([])
+
+    assert runner.call_count == 1
+    sleep.assert_not_called()
+    assert 'another pull is running' in capsys.readouterr().err
+    notify.assert_called_once_with('KAP collector FAILED', nightly.FAILURE_HINT, 'high')
+
+
+def test_same_day_historical_kind_marker_sends_skipped(monkeypatch, tmp_path):
+    from kap_triage.collect import pull_guard
+
+    today_str = date.today().isoformat()
+    marker = tmp_path / 'last_pull.txt'
+    marker.write_text(f'{today_str} capital 12:05\n', encoding='utf-8')
+    monkeypatch.setattr(nightly, 'pulled_today', lambda: pull_guard.pulled_today(path=marker))
+    counts, network, runner, notify = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(nightly, 'counts', counts)
+    monkeypatch.setattr(nightly, 'wait_for_network', network)
+    monkeypatch.setattr(nightly.subprocess, 'run', runner)
+    monkeypatch.setattr(nightly, 'notify', notify)
+
+    assert nightly.main([]) is None
+
+    counts.assert_not_called()
+    network.assert_not_called()
+    runner.assert_not_called()
+    notify.assert_called_once()
+    title, body = notify.call_args.args[:2]
+    assert title == 'KAP collector SKIPPED'
+    assert '(capital)' in body
 
 
 # --- Morning list ---------------------------------------------------------------
