@@ -32,3 +32,44 @@ def test_sector_collect():
     con.executemany('INSERT INTO symbol_sectors VALUES (?,?,?,?,?)', rows)
     assert con.execute('SELECT count(*) FROM symbol_sectors').fetchall()[0][0] == 3
     con.close()
+
+
+def test_load_never_creates_the_database(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    import pytest
+
+    from kap_triage.collect import sectors
+
+    for name in ('symbols', 'sectors'):
+        (tmp_path / f'{name}.json').write_text(json.dumps([]), encoding='utf-8')
+    db = tmp_path / 'kap.duckdb'
+    monkeypatch.setattr(sectors, 'RAW_DIR', str(tmp_path))
+    monkeypatch.setattr(sectors, 'DB_PATH', str(db))
+    monkeypatch.setattr(sectors, 'disclosure_symbols', lambda: set())
+    monkeypatch.setattr(sectors, 'in_collection_window', lambda now: False)
+    monkeypatch.setattr(sys, 'argv', ['sectors', '--load'])
+    with pytest.raises(SystemExit, match='database missing'):
+        sectors.main()
+    assert not db.exists()
+
+
+def test_pull_needs_the_database_before_the_claim(monkeypatch, tmp_path):
+    import sys
+    from unittest.mock import Mock
+
+    import pytest
+
+    from kap_triage.collect import pull_guard, sectors
+
+    monkeypatch.setenv('KAP_TOKEN', 'synthetic-test-token')
+    monkeypatch.setattr(sectors, 'DB_PATH', str(tmp_path / 'kap.duckdb'))
+    monkeypatch.setattr(sectors, 'in_collection_window', lambda now: False)
+    monkeypatch.setattr(sys, 'argv', ['sectors', '--pull', '--yes'])
+    claim = Mock()
+    monkeypatch.setattr(pull_guard, 'claim', claim)
+    monkeypatch.setattr('requests.get', Mock(side_effect=AssertionError('no network in tests')))
+    with pytest.raises(SystemExit, match='database missing'):
+        sectors.main()
+    claim.assert_not_called()

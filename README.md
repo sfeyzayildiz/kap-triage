@@ -294,6 +294,7 @@ Paste any "Yeni İş İlişkisi" text from kap.org.tr and get the card, with the
 Needs Python 3.12, Ollama with `gemma4:e4b`, and `KAP_TOKEN` in `.env`.
 ```
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/pip install --no-deps -e .
+.venv/bin/python main.py init-db                                       # once, on a new installation: creates data/kap.duckdb (never overwrites)
 .venv/bin/python main.py nightly                                       # nightly collection + morning list (launchd: deploy/)
 .venv/bin/python -m kap_triage.analysis.morning --date 2026-10-30      # morning list for one day
 .venv/bin/python main.py agent "Bugün neye bakmalıyım?"                 # ask the agent ("What should I look at today?")
@@ -308,7 +309,7 @@ With Docker: `docker compose up --build` ([`docs/docker.md`](docs/docker.md)). O
 
 | path | what is there |
 |---|---|
-| `main.py` | entry points include `panel`, `sample`, `nightly`, `agent`, `mcp`, `mail`, `index`, `kart`, `verify-results` and `layer-attribution` |
+| `main.py` | entry points include `panel`, `sample`, `init-db`, `nightly`, `agent`, `mcp`, `mail`, `index`, `kart`, `verify-results` and `layer-attribution` |
 | `kap_triage/collect/` | Matriks collection, the nightly job, price and sector pulls, the forward-test seal |
 | `kap_triage/analysis/` | extraction (`llm.py` + `prompt_v3.txt`, frozen), code rules, defences, importance, morning list, desks |
 | `kap_triage/assistant/` | search index, clustering and weekly themes, the LangGraph agent and its question parsing |

@@ -14,6 +14,15 @@ os.environ['KAP_DATA_DIR'] = DATA_DIR
 atexit.register(shutil.rmtree, DATA_DIR, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def release_db_coordination():
+    """Release shared coordination locks after each test so locks do not accumulate across tests."""
+    yield
+    from kap_triage import database
+
+    database.release_coordination()
+
+
 @pytest.fixture
 def clean_data_dir():
     """For a test that writes into the shared test data folder: empty it again afterwards,

@@ -2,7 +2,10 @@
 
   python main.py panel [--sample]       analyst panel on http://127.0.0.1:8765
   python main.py sample                 (re)build the made-up sample data in sample/data/
-  python main.py nightly                the nightly job (collect, extract, morning list); run by launchd at 23:43
+  python main.py init-db [--check]      create data/kap.duckdb once (never overwrites); --check reports its state
+  python main.py db-maintenance ...     enable/disable/check maintenance mode (on|off|status [--wait S])
+  python main.py nightly                the nightly job (collect, extract, morning list); run by launchd at 23:43;
+                                        needs the database from init-db, never creates it
   python main.py agent "question"       ask the assistant in the terminal
   python main.py mcp                    MCP server (tools for an MCP client)
   python main.py mail --check           is the SMTP MCP server and the local inbox ready?
@@ -25,6 +28,8 @@ from pathlib import Path
 COMMANDS = {
     'panel': 'kap_triage.web.panel',
     'sample': 'kap_triage.sample',
+    'init-db': 'kap_triage.database',
+    'db-maintenance': 'kap_triage.database',
     'nightly': 'kap_triage.collect.nightly',
     'agent': 'kap_triage.assistant.agent',
     'mcp': 'kap_triage.web.mcp_server',
@@ -50,6 +55,8 @@ def main():
     sys.argv = [f'main.py {command}'] + args
     if command == 'layer-attribution':
         module.main_attribution()
+    elif command == 'db-maintenance':
+        module.main_maintenance()
     else:
         module.main()
 

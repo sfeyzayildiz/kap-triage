@@ -2,13 +2,18 @@
 
 Order in main():
   1. pull_guard: if a vendor pull already happened today, send a SKIPPED alert and stop (one pull per day).
-  2. wait until the API hosts resolve (after sleep the network can be late), so a retry is never a second pull.
+  2. row counts from the database (read-only; it must exist and have the KAP tables); DB lock -> wait, retry.
+  2b. wait until the API hosts resolve (after sleep the network can be late), so a retry is never a second pull.
   3. collector.py for the last LOOKBACK_DAYS days (INSERT OR REPLACE, so re-fetching is safe); DB lock -> wait, retry.
   4. Only OK builds and seals a morning list. PARTIAL and FAILED alert and exit non-zero.
 
-Usage:
-  python -m kap_triage.collect.nightly              # the nightly run (calls the vendor API)"""
+The database must exist (python main.py init-db); the job never creates it. A missing, unreadable or
+uninitialized database fails before the collector starts, and the collector checks again before its claim.
 
+Usage:
+  python -m kap_triage.collect.nightly              # the nightly run (calls the vendor API; takes no options)"""
+
+import argparse
 import os
 import re
 import socket
@@ -18,18 +23,18 @@ import sys
 import traceback
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
-import duckdb
 import requests
-from dotenv import load_dotenv
 
+from kap_triage.collect import matriks
 from kap_triage.collect.collector import CollectionStatus, PRE_PULL_LOCK
 from kap_triage.collect.pull_guard import pulled_today
+from kap_triage.database import DatabaseLocked, is_lock_error, open_reader, require_not_in_maintenance
 from kap_triage.settings import settings
 
 
 # --- Collection -----------------------------------------------------------------
 
-load_dotenv()
+matriks.load_env()
 
 DB = settings.path('kap.duckdb')
 # re-fetch the last few days: catches late disclosures,
@@ -39,16 +44,18 @@ LOCK_RETRIES = 6
 LOCK_WAIT = int(os.environ.get('LOCK_WAIT', '300'))  # seconds between attempts
 NTFY_URL = os.environ.get('NTFY_URL')
 FAILURE_HINT = 'See data/daily.log.'
-API_HOSTS = ('<MATRIKS_API_HOST>', '<MATRIKS_API_HOST>')  # NB_API and NEWS_API hosts in collector.py
 NET_RETRIES = 10
 NET_WAIT = 60  # seconds; after wake from sleep Wi-Fi can take a while
 
 
 def counts():
-    con = duckdb.connect(DB, read_only=True)
-    nb = con.execute('SELECT count(*) FROM new_business').fetchall()[0][0]
-    d = con.execute('SELECT count(*) FROM disclosures').fetchall()[0][0]
-    con.close()
+    """Row counts; raises DatabaseUnavailable for a missing or uninitialized database (never creates one)."""
+    con = open_reader(DB)
+    try:
+        nb = con.execute('SELECT count(*) FROM new_business').fetchall()[0][0]
+        d = con.execute('SELECT count(*) FROM disclosures').fetchall()[0][0]
+    finally:
+        con.close()
     return nb, d
 
 
@@ -73,11 +80,13 @@ def notify(title, msg, priority='default'):
         print(f'[{ts()}] notify failed: {type(e).__name__}', flush=True)
 
 
-def wait_for_network(resolve=socket.getaddrinfo, sleep=time.sleep):
-    """Wait until the API hosts resolve, before any request is sent (so a retry is never a second pull)."""
+def wait_for_network(resolve=socket.getaddrinfo, sleep=time.sleep, hosts=None):
+    """Wait until the API hosts resolve, before any request is sent (so a retry is never a second pull).
+    The hosts are the ones the collector will call (matriks.collector_hosts(), .env overrides included)."""
+    hosts = matriks.collector_hosts() if hosts is None else hosts
     for attempt in range(1, NET_RETRIES + 1):
         try:
-            for host in API_HOSTS:
+            for host in hosts:
                 resolve(host, 443)
             return attempt
         except OSError:
@@ -105,13 +114,19 @@ class PrePullLock(RuntimeError):
     """The collector reported a lock failure before any request."""
 
 
+def is_lock_contention(e):
+    """Only real lock contention retries: the collector's PRE_PULL_LOCK, or a DuckDB lock error in this process.
+    Any other error, whatever its text, is raised at once."""
+    return isinstance(e, (PrePullLock, DatabaseLocked)) or is_lock_error(e)
+
+
 def retry_on_lock(fn):
     """Call fn(); if it fails because another process holds the DB lock, wait and try again."""
     for attempt in range(1, LOCK_RETRIES + 1):
         try:
             return fn()
         except Exception as e:
-            if not isinstance(e, PrePullLock) and 'could not set lock' not in str(e).lower():
+            if not is_lock_contention(e):
                 raise
             print(f'[{ts()}] DB locked (attempt {attempt}/{LOCK_RETRIES}), held by {lock_holder(str(e))}', flush=True)
             if attempt == LOCK_RETRIES:
@@ -119,11 +134,31 @@ def retry_on_lock(fn):
             time.sleep(LOCK_WAIT)
 
 
+def child_env():
+    """The environment for the collector and morning subprocesses, with this process's data folder made explicit,
+    so a child can never resolve another one."""
+    return {**os.environ, 'KAP_DATA_DIR': str(settings.data_dir)}
+
+
+def check_data_dir():
+    """settings fixed the data folder at import, before .env was loaded; a KAP_DATA_DIR that only .env sets would
+    reach the children but not this process. Refuse instead of choosing one."""
+    from pathlib import Path
+
+    loaded = Path(os.environ.get('KAP_DATA_DIR') or 'data')
+    if loaded != settings.data_dir:
+        raise RuntimeError(
+            f'KAP_DATA_DIR from .env ({loaded}) differs from the data folder fixed at start ({settings.data_dir}); '
+            'set KAP_DATA_DIR in the environment that starts the job (launchd plist), not in .env'
+        )
+
+
 def run_collector(start, end):
     r = subprocess.run(
         [sys.executable, '-m', 'kap_triage.collect.collector', '--start', start.isoformat(), '--end', end.isoformat()],
         capture_output=True,
         text=True,
+        env=child_env(),
     )
     # Keep collector diagnostics local. Only a reserved pre-pull lock failure can retry.
     print(r.stdout, end='', flush=True)
@@ -149,8 +184,11 @@ def collect_and_list():
     if kind:
         notify('KAP collector SKIPPED', skip_message(kind, end))
         return
+    check_data_dir()
+    require_not_in_maintenance(DB)  # fail before network and counts when maintenance mode is active
+    matriks.collector_hosts()  # an unusable base URL fails before the database is opened
+    before = retry_on_lock(counts)  # local check first: a missing or uninitialized database fails without waiting
     wait_for_network()
-    before = retry_on_lock(counts)
     status = retry_on_lock(lambda: run_collector(start, end))
     if status == CollectionStatus.PARTIAL:
         notify('KAP collector PARTIAL', FAILURE_HINT, 'high')
@@ -165,7 +203,12 @@ def collect_and_list():
     return CollectionStatus.OK if ok else CollectionStatus.FAILED
 
 
-def main():
+def main(argv=None):
+    # No options: "main.py nightly --help" prints this and stops; an unknown option (--sample) is refused before
+    # any network or database access, instead of starting a live pull.
+    argparse.ArgumentParser(
+        prog='main.py nightly', description='Nightly job: collect from Matriks, then build the morning list.'
+    ).parse_args(argv)
     try:
         status = collect_and_list()
     except Exception:
@@ -218,6 +261,7 @@ def run_morning(day, notify, runner=subprocess.run, sealer=None):
             capture_output=True,
             text=True,
             timeout=TIMEOUT,
+            env=child_env(),
         )
         if r.returncode != 0:
             print(f'Morning list exited with status {r.returncode}\n{r.stderr}', file=sys.stderr, flush=True)

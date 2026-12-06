@@ -24,9 +24,10 @@ import time
 from datetime import date, datetime, timedelta
 
 import duckdb
+from kap_triage.collect.matriks import MARKET_API as API
+from kap_triage.database import DatabaseLocked, DatabaseUnavailable, open_writer, require_not_in_maintenance
 from kap_triage.settings import settings
 
-API = 'https://<MATRIKS_API_HOST>/dumrul'
 DB_PATH = settings.path('kap.duckdb')
 RAW_DIR = settings.path('raw_bars')
 MANIFEST = f'{RAW_DIR}/_manifest.jsonl'
@@ -114,10 +115,14 @@ def read_manifest():
 
 def pull(symbols, start, end):
     import requests
-    from dotenv import load_dotenv
+    from kap_triage.collect import matriks
 
-    load_dotenv()
-    headers = {'Authorization': f'jwt {os.environ["KAP_TOKEN"]}'}
+    matriks.load_env()
+    headers = matriks.auth_headers()
+    try:
+        require_not_in_maintenance(DB_PATH)
+    except DatabaseUnavailable as e:
+        raise StopPull(str(e)) from e
     os.makedirs(RAW_DIR, exist_ok=True)
     from kap_triage.collect.pull_guard import AlreadyPulled, claim
 
@@ -179,7 +184,7 @@ def pull(symbols, start, end):
 
 def load():
     files = sorted(f for f in os.listdir(RAW_DIR) if f.endswith('.json'))
-    con = duckdb.connect(DB_PATH)
+    con = open_writer(DB_PATH)  # never creates the database (python main.py init-db does)
     try:
         con.execute(SCHEMA)
         total = dropped = jumps = empty = 0
@@ -233,7 +238,10 @@ def main():
             except StopPull as e:
                 sys.exit(str(e))
     if args.load:
-        load()
+        try:
+            load()
+        except (DatabaseLocked, DatabaseUnavailable) as e:
+            sys.exit(str(e))
 
 
 if __name__ == '__main__':
