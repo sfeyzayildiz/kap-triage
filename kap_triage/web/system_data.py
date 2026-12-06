@@ -357,7 +357,14 @@ VERIFICATION_LEDGER = (
         'commit': 'fix/post-audit-corrections (e82789a sonrası)',
         'scope': 'macOS ve kök-dışı Linux (uid=1000, Node 22) ruff check . + pytest -q + verify-results (5 MATCH) + layer-attribution',
         'result': 'PASS (sentetik)',
-        'freshness': 'Yayın, v2’nin canlı kullanıma hazır olduğunu göstermez; GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
+        'freshness': 'Yayın, v2’nin canlı kullanıma hazır olduğunu göstermez; canlı v2 gece hattı henüz doğrulanmadı (GitHub Actions: aşağıdaki satır).',
+    },
+    {
+        'check': 'GitHub Actions tests.yml: PR #2 koşusu ve birleştirme sonrası main koşusu (6 Ara)',
+        'commit': 'b748e86 (PR başı) ve e97b224 (main birleştirme kaydı)',
+        'scope': 'ubuntu, Python 3.12, Node 22: ruff check . + pytest -q (675 passed) + verify-results (5 MATCH) + layer-attribution',
+        'result': 'PASS (sentetik)',
+        'freshness': 'CI yalnız sentetik veriyle koşar; canlı v2 gece hattı ve canlı kullanıma hazır olma henüz doğrulanmadı.',
     },
 )
 
