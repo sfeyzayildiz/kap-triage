@@ -512,8 +512,12 @@ def test_historical_wheel_and_gif_records_not_attributed_to_post_audit_tree():
     assert 'e8305095' in demo_release and old_hash in demo_release
     assert '## Rebuild (6 Dec 2026)' in demo_release and new_hash in demo_release
 
-    # README.md keeps the GIF historical and names old_hash only under historical 29 Nov checks
+    # README.md keeps the GIF historical, does not claim the 29 Nov record covers the current tree,
+    # summarizes the 6 Dec container check, and leaves hashes and the 29 Nov record in docs/demo_release.md
     assert 'from the current code' not in readme
+    assert 'no wheel or container input changed' not in readme
     assert 'historical walkthrough captures' in readme
-    assert 'e8305095' in readme and old_hash in readme
-    assert new_hash in readme
+    assert 'e8305095' not in readme and old_hash not in readme and '245/245' not in readme
+    assert new_hash not in readme
+    assert '6 Dec 2026' in readme and '4/4 fail-closed starts, 53/53 HTTP checks' in readme
+    assert 'docs/demo_release.md' in readme

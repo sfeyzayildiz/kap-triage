@@ -1,6 +1,6 @@
 # How the system would extend to other disclosure types
 
-The prototype covers one KAP disclosure type on purpose (agreed scope; measured end to end). This page answers "does it scale to the others?": which parts are generic, which are per type, and what adding a type costs. Nothing here is built or measured.
+The prototype covers one KAP disclosure type on purpose (agreed scope; measured end to end). This page answers "does it scale to the others?": which parts are generic, which are per type, and what adding a type costs. No second type is enabled on the nightly path; the two pilots below were each built and measured once and not adopted.
 
 ## What is generic (reused as is)
 | Part | Why it carries over |
@@ -9,7 +9,7 @@ The prototype covers one KAP disclosure type on purpose (agreed scope; measured 
 | Pipeline shape: LLM extracts, code checks and flags, never fixes | The principle does not depend on the fields. |
 | Injection defence | Layer 2 (the source sentence of a number) works for any extracted number; layer 1 needs a structured record from Matriks for that type, if one exists. |
 | Search index, reranker, agent graph, guided form, panel, price chart | Documents are documents; a type filter is one more field. |
-| Evaluation method | Rule before the run, dev / held-out split, silent errors with an upper bound, `score_silent.py` levels. |
+| Evaluation method | Rule before the run, dev / held-out split, silent errors with an upper bound, `score_silent.py` levels (v1 script in the development repository). |
 
 ## What is per type (new work every time)
 1. **Schema:** which facts matter. Example: a dividend disclosure has gross / net amount per share, payment date and record date, not a contract value.
