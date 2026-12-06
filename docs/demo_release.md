@@ -75,7 +75,7 @@ Every response, including errors, carries a strict Content-Security-Policy (no s
     - `481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8`  `typing_extensions-4.16.0-py3-none-any.whl`
     - `bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39`  `typing_inspection-0.4.5-py3-none-any.whl`
     - `913b2b88672343739927ce381ff9e2ad62541f9f8289664fa1d1d3803fa2ce6c`  `uvicorn-0.37.0-py3-none-any.whl`
-  - **Fail-closed start:** 4/4 incomplete configurations refused (`PORT` missing, Host allowlist missing, Origin allowlist missing, non-HTTPS `http://` Origin).
+  - **Fail-closed start:** 4/4 incomplete or invalid configurations refused (`PORT` missing, Host allowlist missing, Origin allowlist missing, non-HTTPS `http://` Origin).
   - **Hardened run & HTTP smoke (`--network none --read-only --cap-drop ALL --security-opt no-new-privileges`, no published ports):** 53/53 HTTP smoke checks passed via loopback inside the container's network namespace (`/genel`, `/days`, `/day/2026-11-13`, `/arastirma`, `/kart`, `/guvenilirlik`, `/sistem`, `/healthz` all HTTP 200; refused Host `evil.example` HTTP 403; CSP hash, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin` verified on every response; container log traceback-free).
 - **Still open in CI (outside container build):** Only the GitHub Actions run on the PR (`.github/workflows/tests.yml`) remains open. The CI-equivalent local `linux/amd64` non-root (`uid=1000`, `python:3.12` + Node `v22.23.5`) pre-flight passed `ruff check .`, `pytest -q` (`669 passed, 0 failed, 0 skipped`), `main.py verify-results` (`5 MATCH`), and the `layer-attribution` assertion block.
 
@@ -83,7 +83,7 @@ Every response, including errors, carries a strict Content-Security-Policy (no s
 Historical record strictly for commit `e8305095` and wheel sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`: one GitHub Actions run on `ubuntu-24.04` with Python 3.12.6. Post-audit edits to `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` changed wheel inputs, so those 29 Nov container checks do **not** cover builds from the current tree.
 - **Wheel:** rebuilt on Linux (zlib 1.3) with the same sha256 as the pin, and the same file list as the local macOS builds.
 - **Image:** linux/amd64. On top of the base image it adds exactly one layer, and every file in that layer is under `/opt/demo`. The installed packages are exactly the wheelhouse plus the demo wheel.
-- **Fail-closed start:** 4/4 incomplete configurations were refused (no `PORT`, no Host allowlist, no origins, an HTTP origin).
+- **Fail-closed start:** 4/4 incomplete or invalid configurations were refused (no `PORT`, no Host allowlist, no origins, an HTTP origin).
 - **Hardened run:** no network (`--network none`), read-only root file system, all Linux capabilities dropped, `no-new-privileges`, no published ports.
 - **HTTP smoke test:** 245/245 checks, sent from inside the container's network namespace (pages, response kinds, security headers, the CSP hash, the theme post, refused hosts). The container log had no traceback.
 - **Tests:** the test workflow (`.github/workflows/tests.yml`) was green on every step at commit `b68ba6be`: ruff, 537 tests, `verify-results` 5 MATCH, layer-attribution.

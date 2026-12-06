@@ -519,5 +519,5 @@ def test_historical_wheel_and_gif_records_not_attributed_to_post_audit_tree():
     assert 'historical walkthrough captures' in readme
     assert 'e8305095' not in readme and old_hash not in readme and '245/245' not in readme
     assert new_hash not in readme
-    assert '6 Dec 2026' in readme and '4/4 fail-closed starts, 53/53 HTTP checks' in readme
+    assert '6 Dec 2026' in readme and '4/4 incomplete or invalid start configurations refused, 53/53 HTTP checks' in readme
     assert 'docs/demo_release.md' in readme
