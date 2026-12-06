@@ -895,7 +895,8 @@ EXPERIMENT_CARDS = (
             'işaret 0/50 ≤ 3, medyan 30,9 sn ≤ 60); bilimsel bir fayda gözlendiğini göstermez. “Yakalanan ≥ '
             'kaçırılan” koşulu 0 = 0 ile karşılandı: A okumasında sessiz hata olmadığı için bu bir fayda gözlemi '
             'değildir. Önceden kayıtlı A tabanlı birincil fayda gözlenmedi; B tabanlı 1/1 yalnız ikincil rapordur. '
-            'Çift okuma yalnız gece listesinde çalışır, etkileşimli kart tek okumadır.'
+            'Çift okuma gece listesinde ve yapıştırılan metnin kartında (/kart) çalışır; asistanın detay kartı ve '
+            'şirket özeti tek okumadır.'
         ),
         'decision_tone': 'warn',
         'analyst': (

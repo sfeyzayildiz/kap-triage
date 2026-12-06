@@ -50,17 +50,18 @@ Every response, including errors, carries a strict Content-Security-Policy (no s
   SOURCE_DATE_EPOCH=1795894003 python deploy/demo/build.py --out-dir <dir>
   ```
 
-  The `Dockerfile.demo` pin (`c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883`) matches the current tree's wheel on both measured platforms (macOS Apple zlib 1.2.12 and Linux zlib 1.3.1, both with umask 022 and setuptools 84.2.1), guarded by `deploy/demo/inputs.sha256` (`tests/test_demo_pin.py`). Historically, at commit `e8305095`, the pin was `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`. Other environments may still produce different wheel bytes (limit 3 below).
+  The `Dockerfile.demo` pin (`739623d350a223dbfc274f31f0bd8e3eb1b485031a7cf07ca888921ab2527fd0`) matches the current tree's wheel on both measured platforms (macOS Apple zlib 1.2.12 and Linux zlib 1.3.1, both with umask 022 and setuptools 84.2.1), guarded by `deploy/demo/inputs.sha256` (`tests/test_demo_pin.py`). Earlier pins: `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c` at commit `e8305095` (29 Nov) and `c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883` at commit `c5d74bc` (first post-audit rebuild, 6 Dec). Other environments may still produce different wheel bytes (limit 3 below).
 - `Dockerfile.demo` builds for `linux/amd64` only. It needs the wheel in the build context and the Linux dependency wheels as a named build context, `wheelhouse`. It installs both with the network switched off, checks the wheel hash first, and runs as user `10001:10001` with Uvicorn's access log and proxy headers off.
 - No container image is published. Whoever hosts the demo builds the image.
 
 ## Rebuild (6 Dec 2026)
-- **Build source:** wheel inputs identical to commit `6f06d30`, recorded and verified by `deploy/demo/inputs.sha256` (`tests/test_demo_pin.py`).
-- **Wheel sha256:** `c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883` (`kap_triage_demo-0.1.0-py3-none-any.whl`).
-- **Measured builds:** two isolated macOS arm64 builds (`Apple zlib 1.2.12` runtime, `setuptools==84.2.1`, `umask 022`, `SOURCE_DATE_EPOCH=1795894003`) and one `linux/amd64` `python:3.12` container build (`Linux-7.0.14-linuxkit-x86_64-with-glibc2.41`, Python `3.12.16`, `zlib 1.3.1`, `setuptools==84.2.1`, `umask 022`) all produced the identical sha256 `c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883`.
-- **Container image (`linux/amd64`, built offline with `--network=none` from clean export):**
-  - Base image digest (`python:3.12-slim`): `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`.
-  - Wheelhouse (`manylinux2014_x86_64`, Python 3.12, 14 wheels):
+Current pin. The wheel was rebuilt a second time on 6 Dec, after the pre-release documentation audit, because one sentence on the reliability page was wrong: it said the two-reading rule runs only in the nightly list, but `/kart` also reads twice (only the assistant's detail card and the company brief read once). `kap_triage/web/reliability_data.py` is a wheel input, so the fix needed a rebuild, a re-pin and a new container check. No other wheel input changed.
+- **Build source:** the wheel inputs listed in `deploy/demo/inputs.sha256` (`tests/test_demo_pin.py`), i.e. those of commit `c5d74bc` plus that one sentence.
+- **Wheel sha256:** `739623d350a223dbfc274f31f0bd8e3eb1b485031a7cf07ca888921ab2527fd0` (`kap_triage_demo-0.1.0-py3-none-any.whl`).
+- **Measured builds:** two isolated macOS arm64 builds (Apple zlib `1.2.12`, `setuptools==84.2.1`, `umask 022`, `SOURCE_DATE_EPOCH=1795894003`) and one `linux/amd64` `python:3.12` build (Python `3.12.16`, zlib `1.3.1`, `setuptools==84.2.1`, `umask 022`, non-root `uid=1000`) produced the identical sha256.
+- **Container image (`linux/amd64`, installed offline with `--network=none`):**
+  - Base image digest (`python:3.12-slim`): `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (unchanged).
+  - Wheelhouse (`manylinux2014_x86_64`, Python 3.12, 14 wheels, downloaded again and identical to the first rebuild):
     - `6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6`  `annotated_doc-0.0.7-py3-none-any.whl`
     - `f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0`  `annotated_types-0.8.0-py3-none-any.whl`
     - `c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026`  `anyio-4.16.0-py3-none-any.whl`
@@ -75,9 +76,17 @@ Every response, including errors, carries a strict Content-Security-Policy (no s
     - `481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8`  `typing_extensions-4.16.0-py3-none-any.whl`
     - `bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39`  `typing_inspection-0.4.5-py3-none-any.whl`
     - `913b2b88672343739927ce381ff9e2ad62541f9f8289664fa1d1d3803fa2ce6c`  `uvicorn-0.37.0-py3-none-any.whl`
-  - **Fail-closed start:** 4/4 incomplete or invalid configurations refused (`PORT` missing, Host allowlist missing, Origin allowlist missing, non-HTTPS `http://` Origin).
-  - **Hardened run & HTTP smoke (`--network none --read-only --cap-drop ALL --security-opt no-new-privileges`, no published ports):** 53/53 HTTP smoke checks passed via loopback inside the container's network namespace (`/genel`, `/days`, `/day/2026-11-13`, `/arastirma`, `/kart`, `/guvenilirlik`, `/sistem`, `/healthz` all HTTP 200; refused Host `evil.example` HTTP 403; CSP hash, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin` verified on every response; container log traceback-free).
-- **Still open in CI (outside container build):** Only the GitHub Actions run on the PR (`.github/workflows/tests.yml`) remains open. The CI-equivalent local `linux/amd64` non-root (`uid=1000`, `python:3.12` + Node `v22.23.5`) pre-flight passed `ruff check .`, `pytest -q` (`669 passed, 0 failed, 0 skipped`), `main.py verify-results` (`5 MATCH`), and the `layer-attribution` assertion block.
+  - **Fail-closed start:** 4/4 incomplete or invalid configurations refused (`PORT` missing, Host allowlist missing, Origin allowlist missing, non-HTTPS `http://` Origin), each with its specific error.
+  - **Hardened run & HTTP smoke (`--network none --read-only --cap-drop ALL --security-opt no-new-privileges`, no published ports, user `10001`):** 47/47 checks passed via loopback inside the container (`/genel`, `/days`, `/day/2026-11-13`, `/arastirma`, `/kart`, `/guvenilirlik`, `/sistem`, `/healthz` HTTP 200; refused Host `evil.example` HTTP 403; CSP with `default-src 'none'` and a style hash, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin` on every response; the corrected sentence served on `/guvenilirlik` and the old one absent); no traceback in the container log.
+- **CI-equivalent Linux run:** non-root (`uid=1000`), `python:3.12` with Node `v22.23.5`: `ruff check .`, `pytest -q`, `main.py verify-results` (5 MATCH) and the `layer-attribution` assertion block; the test count is in the README.
+- **Still open:** the GitHub Actions run on the pull request.
+
+## First post-audit rebuild (6 Dec 2026, commit `c5d74bc`)
+Historical record for wheel sha256 `c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883`, replaced by the rebuild above.
+- **Build source:** wheel inputs identical to commit `6f06d30`.
+- **Measured builds:** two isolated macOS arm64 builds and one `linux/amd64` `python:3.12` build (zlib `1.3.1`) produced the identical sha256.
+- **Container:** the same base image digest and wheelhouse as above; 4/4 incomplete or invalid configurations refused; 53/53 HTTP smoke checks in the hardened run; no traceback.
+- **CI-equivalent Linux run:** non-root, Node `v22.23.5`: ruff clean, `669 passed, 0 failed, 0 skipped`, 5 MATCH, layer-attribution block passed.
 
 ## Verification record (29 Nov 2026)
 Historical record strictly for commit `e8305095` and wheel sha256 `bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c`: one GitHub Actions run on `ubuntu-24.04` with Python 3.12.6. Post-audit edits to `kap_triage/web/reliability.py` and `kap_triage/web/reliability_data.py` changed wheel inputs, so those 29 Nov container checks do **not** cover builds from the current tree.

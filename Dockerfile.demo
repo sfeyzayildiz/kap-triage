@@ -12,7 +12,7 @@ RUN --network=none \
     set -eu; \
     test "$TARGETPLATFORM" = linux/amd64; \
     wheel=/tmp/kap_triage_demo-0.1.0-py3-none-any.whl; \
-    printf '%s  %s\n' 'c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883' "$wheel" | sha256sum -c -; \
+    printf '%s  %s\n' '739623d350a223dbfc274f31f0bd8e3eb1b485031a7cf07ca888921ab2527fd0' "$wheel" | sha256sum -c -; \
     python -I -m venv --without-pip /opt/demo; \
     python -I -m pip --isolated --disable-pip-version-check --python /opt/demo install \
         --no-index --find-links=/wheelhouse --only-binary=:all: --no-cache-dir --no-compile "$wheel"; \

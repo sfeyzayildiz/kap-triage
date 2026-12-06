@@ -328,7 +328,7 @@ VERIFICATION_LEDGER = (
         'commit': 'eb9593c (tarihsel Faz 3)',
         'scope': 'Sabit sanal ortamda ruff check . + pytest -q (178 passed) + git diff --check',
         'result': 'PASS (yerel)',
-        'freshness': 'Tarihsel geliştirme kaydı; güncel doğrulama aşağıdaki c5d74bc satırındadır.',
+        'freshness': 'Tarihsel geliştirme kaydı; güncel doğrulama tablonun son satırındadır.',
     },
     {
         'check': 'Paket içi dondurulmuş kanıt yeniden sayımı (verify-results & layer-attribution)',
@@ -341,6 +341,13 @@ VERIFICATION_LEDGER = (
         'check': 'Denetim sonrası yerel & CI-eşdeğeri Linux kontrolleri + sentetik demo konteyneri (6 Ara)',
         'commit': 'c5d74bc (fix/post-audit-corrections)',
         'scope': 'macOS ve kök-dışı Linux (uid=1000) ruff check . + pytest -q (669 passed) + test_demo_pin + linux/amd64 demo (4/4 red, 53/53 HTTP)',
+        'result': 'PASS (sentetik)',
+        'freshness': 'Tarihsel: demo tekerleği aşağıdaki satırda yeniden sabitlendi. GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
+    },
+    {
+        'check': 'Güvenilirlik sayfası cümle düzeltmesi sonrası demo tekerleği yeniden sabitleme + konteyner (6 Ara)',
+        'commit': 'fix/post-audit-corrections (817a39b sonrası)',
+        'scope': 'macOS 2 özdeş derleme + linux/amd64 eşleşme (739623d3…) + kök-dışı Linux ruff/pytest/verify-results + linux/amd64 demo (4/4 red, 47/47 HTTP)',
         'result': 'PASS (sentetik)',
         'freshness': 'Sentetik fixture’larla doğrulanmıştır; GitHub Actions PR koşusu ve canlı v2 gece hattı henüz doğrulanmadı.',
     },

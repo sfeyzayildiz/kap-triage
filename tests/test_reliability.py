@@ -498,19 +498,23 @@ def test_set_d_ab_ru_selects_all_by_key_and_handles_reordered_or_missing_all():
 
 def test_historical_wheel_and_gif_records_not_attributed_to_post_audit_tree():
     old_hash = 'bec4761f0d169c4873bd9201588966576c913106181c3bb3544cf0eac6f4e48c'
-    new_hash = 'c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883'
+    first_rebuild_hash = 'c8dbc6e1c5889e7cfde46288a738fa676f393e97d0a8bab74e7401ae470f6883'
+    new_hash = '739623d350a223dbfc274f31f0bd8e3eb1b485031a7cf07ca888921ab2527fd0'
     dockerfile = (ROOT / 'Dockerfile.demo').read_text(encoding='utf-8')
     demo_release = (ROOT / 'docs' / 'demo_release.md').read_text(encoding='utf-8')
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
 
     # Pin was updated on 6 Dec 2026: old historical hash is absent, new hash is pinned
-    assert old_hash not in dockerfile and new_hash in dockerfile
+    assert old_hash not in dockerfile and first_rebuild_hash not in dockerfile and new_hash in dockerfile
 
     # docs/demo_release.md preserves 29 Nov verification scoped to e8305095 + old_hash,
     # and adds the 6 Dec rebuild record naming the new hash
     assert 'no wheel or container input changed' not in demo_release
     assert 'e8305095' in demo_release and old_hash in demo_release
     assert '## Rebuild (6 Dec 2026)' in demo_release and new_hash in demo_release
+    # the first post-audit rebuild (c5d74bc) stays as a historical record
+    assert '## First post-audit rebuild (6 Dec 2026, commit `c5d74bc`)' in demo_release
+    assert first_rebuild_hash in demo_release
 
     # README.md keeps the GIF historical, does not claim the 29 Nov record covers the current tree,
     # summarizes the 6 Dec container check, and leaves hashes and the 29 Nov record in docs/demo_release.md
@@ -518,6 +522,6 @@ def test_historical_wheel_and_gif_records_not_attributed_to_post_audit_tree():
     assert 'no wheel or container input changed' not in readme
     assert 'historical walkthrough captures' in readme
     assert 'e8305095' not in readme and old_hash not in readme and '245/245' not in readme
-    assert new_hash not in readme
-    assert '6 Dec 2026' in readme and '4/4 incomplete or invalid start configurations refused, 53/53 HTTP checks' in readme
+    assert new_hash not in readme and first_rebuild_hash not in readme
+    assert '6 Dec 2026' in readme and '4/4 incomplete or invalid start configurations refused, 47/47 HTTP checks' in readme
     assert 'docs/demo_release.md' in readme
