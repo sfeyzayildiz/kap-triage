@@ -23,9 +23,14 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
-import duckdb
 from kap_triage.collect.matriks import MARKET_API as API
-from kap_triage.database import DatabaseLocked, DatabaseUnavailable, open_writer, require_not_in_maintenance
+from kap_triage.database import (
+    DatabaseLocked,
+    DatabaseUnavailable,
+    open_reader,
+    open_writer,
+    require_not_in_maintenance,
+)
 from kap_triage.settings import settings
 
 DB_PATH = settings.path('kap.duckdb')
@@ -86,7 +91,7 @@ def count_jumps(rows):
 
 
 def load_symbols():
-    con = duckdb.connect(DB_PATH, read_only=True)
+    con = open_reader(DB_PATH)
     try:
         syms = [
             r[0]
@@ -97,6 +102,8 @@ def load_symbols():
         first = con.execute('SELECT min(CAST(published_at AS DATE)) FROM disclosures').fetchall()[0][0]
     finally:
         con.close()
+    if first is None:
+        raise StopPull('no disclosures in the database yet; run the collector first')
     return syms + [INDEX], first - timedelta(days=LEAD_DAYS)
 
 
@@ -228,7 +235,10 @@ def main():
         sys.exit('nightly collection window (23:30-23:59), try later')
 
     if args.plan or args.pull:
-        symbols, start = load_symbols()
+        try:
+            symbols, start = load_symbols()
+        except (StopPull, DatabaseLocked, DatabaseUnavailable) as e:
+            sys.exit(str(e))
         end = date.today() - timedelta(days=1)
         print(
             f'symbols={len(symbols)} (incl. {INDEX}) start={start} end={end} '

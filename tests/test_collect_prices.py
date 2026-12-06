@@ -248,3 +248,85 @@ def test_price_resume_after_mid_run_crash_repeats_at_most_one_symbol(tmp_path):
     assert all(m['status'] == 'ok' for m in final_manifest)
     log_lines = (tmp_path / 'pull_log.txt').read_text(encoding='utf-8').splitlines()
     assert len(log_lines) == 2 and all(' prices ' in line for line in log_lines)
+
+
+def test_prices_plan_and_pull_fail_cleanly_on_empty_missing_and_maintenance_db(monkeypatch, tmp_path, capsys):
+    import fcntl
+    import os
+    from unittest.mock import Mock
+
+    import pytest
+
+    from kap_triage import database as kapdb
+    from kap_triage.collect import prices, pull_guard
+
+    db = tmp_path / 'kap.duckdb'
+    raw = tmp_path / 'raw_bars'
+    monkeypatch.setenv('KAP_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('KAP_TOKEN', 'synthetic-test-token')
+    monkeypatch.setattr(prices, 'DB_PATH', str(db))
+    monkeypatch.setattr(prices, 'RAW_DIR', str(raw))
+    monkeypatch.setattr(prices, 'MANIFEST', str(raw / '_manifest.jsonl'))
+    monkeypatch.setattr(prices, 'in_collection_window', lambda now: False)
+    monkeypatch.setattr('requests.get', Mock(side_effect=AssertionError('no network in tests')))
+    monkeypatch.setattr(pull_guard, 'LOCK', str(tmp_path / 'pull.lock'))
+    monkeypatch.setattr(pull_guard, 'MARKER', str(tmp_path / 'last_pull.txt'))
+    monkeypatch.setattr(pull_guard, 'LOG', str(tmp_path / 'pull_log.txt'))
+
+    # 1. Missing database: exits cleanly without creating any DB or pull files
+    for argv in (['prices', '--plan'], ['prices', '--pull', '--yes']):
+        monkeypatch.setattr(prices.sys, 'argv', argv)
+        with pytest.raises(SystemExit, match='database missing'):
+            prices.main()
+        assert not db.exists()
+        assert not (tmp_path / 'last_pull.txt').exists()
+
+    # 2. init-db with zero disclosures: exits cleanly with clear message, no marker, no lock held, no request
+    kapdb.init_db(str(db))
+    kapdb.release_coordination()
+    for argv in (['prices', '--plan'], ['prices', '--pull', '--yes']):
+        monkeypatch.setattr(prices.sys, 'argv', argv)
+        with pytest.raises(SystemExit, match='no disclosures in the database yet; run the collector first'):
+            prices.main()
+        assert not (tmp_path / 'last_pull.txt').exists()
+        if (tmp_path / 'pull.lock').exists():
+            fd = os.open(tmp_path / 'pull.lock', os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+    # 3. Normal DB (1 disclosure): --plan succeeds cleanly without network; load_symbols returns expected start
+    with kapdb.open_writer(str(db)) as con:
+        con.execute(
+            "INSERT INTO disclosures (news_id, symbol, published_at) VALUES ('n1', 'AAA', '2026-11-09 10:00:00')"
+        )
+    kapdb.release_coordination()
+    syms, start = prices.load_symbols()
+    assert syms == ['AAA', prices.INDEX] and start == date(2026, 11, 9) - prices.timedelta(days=prices.LEAD_DAYS)
+    monkeypatch.setattr(prices.sys, 'argv', ['prices', '--plan'])
+    prices.main()
+    out = capsys.readouterr().out
+    assert f'symbols=2 (incl. {prices.INDEX}) start={start}' in out
+
+    # 4. Uninitialized DB (missing core tables): both --plan and --pull exit cleanly via open_reader
+    uninit_db = tmp_path / 'uninit.duckdb'
+    duckdb.connect(str(uninit_db)).close()
+    monkeypatch.setattr(prices, 'DB_PATH', str(uninit_db))
+    for argv in (['prices', '--plan'], ['prices', '--pull', '--yes']):
+        monkeypatch.setattr(prices.sys, 'argv', argv)
+        with pytest.raises(SystemExit, match='database uninitialized'):
+            prices.main()
+        assert not (tmp_path / 'last_pull.txt').exists()
+
+    # 5. Maintenance on: --pull --yes exits with message before pull_guard.claim (open_reader itself allows RO checks)
+    monkeypatch.setattr(prices, 'DB_PATH', str(db))
+    assert kapdb.maintenance_on(str(db), wait=1.0)[0] == 0
+    claim = Mock()
+    monkeypatch.setattr(pull_guard, 'claim', claim)
+    monkeypatch.setattr(prices.sys, 'argv', ['prices', '--pull', '--yes'])
+    with pytest.raises(SystemExit, match='database maintenance'):
+        prices.main()
+    claim.assert_not_called()
+    assert not (tmp_path / 'last_pull.txt').exists()
