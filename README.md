@@ -12,7 +12,7 @@
 
 **Read by interest**
 
-| If you are a… | Start here |
+| Reader | Start here |
 |---|---|
 | Data scientists | [results](#results) → [end-to-end diagnostic](#stress-testing-the-whole-system) → [methodology](docs/research.md) |
 | AI engineers | [architecture](#architecture) → [system guide](docs/system_guide.md) |
