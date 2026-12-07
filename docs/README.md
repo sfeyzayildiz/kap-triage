@@ -8,6 +8,9 @@ Every measured part of the project has a rule file (`*_rule.md`) that was commit
 | [timeline.md](timeline.md) | Day-by-day development log, generated from the git history by a development script. |
 | [v1_to_v2_map.md](v1_to_v2_map.md) | Where each version 1 file (`scripts/`) is in the version 2 package (`kap_triage/`), and what was left out. |
 | [for_reviewers.md](for_reviewers.md) | A 10-minute review path for a grader or company reviewer, and what is not claimed. |
+| [system_guide.md](system_guide.md) | The nine stages in depth (collection to kap-kart), with screenshots and the full architecture diagram; moved from the README. |
+| [research.md](research.md) | Research methodology and results: the held-out story, the injection defence, every measured and rejected result, the post-release diagnostic, all limits, how this was built; moved from the README. |
+| [engineering.md](engineering.md) | Engineering for trust, what the tests cover, what reruns here, the two UIs, running with a Matriks token, the code map and the post-audit corrections; moved from the README. |
 | [results.md](results.md) | Every measured result on one page, adopted and not adopted. |
 | [architecture.md](architecture.md) | How the system is built: nightly path, agent, panel, MCP, n8n (diagrams). |
 | [system_card.md](system_card.md) | Purpose, data, measured performance and limits on one page. |
