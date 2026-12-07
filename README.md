@@ -10,7 +10,14 @@
 
 **The problem.** A language model can read TL as USD, take a one-year estimate for the contract value, or obey a sentence planted in the disclosure, and the wrong number looks exactly like a right one. So the quality measure here is the **silent error**: a wrong amount or currency shown *without* a warning. The design rule is **the LLM reads, code decides, a person confirms**. On 100 unseen disclosures, 1 error was silent (95% upper bound 4.7%) and 11 went to a person.
 
-**Read by interest** · Data scientists: [results](#results) → [end-to-end diagnostic](#stress-testing-the-whole-system) → [methodology](docs/research.md) · AI engineers: [architecture](#architecture) → [system guide](docs/system_guide.md) · Data engineers: [engineering](#engineering-quality) → [details](docs/engineering.md) · Reviewers: [10-minute path](docs/for_reviewers.md) and [limits](#limits)
+**Read by interest**
+
+| If you are a… | Start here |
+|---|---|
+| Data scientists | [results](#results) → [end-to-end diagnostic](#stress-testing-the-whole-system) → [methodology](docs/research.md) |
+| AI engineers | [architecture](#architecture) → [system guide](docs/system_guide.md) |
+| Data engineers | [engineering](#engineering-quality) → [details](docs/engineering.md) |
+| Reviewers | [10-minute path](docs/for_reviewers.md) and [limits](#limits) |
 
 ## What it does
 One analyst's daily work on one disclosure type, "Yeni İş İlişkisi" (new business: contracts, orders, tenders), end to end, from a nightly vendor pull to a reviewed answer. It does not predict prices or recommend trades: not investment advice.
