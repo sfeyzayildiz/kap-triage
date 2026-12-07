@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="468" viewBox="0 0 1240 468" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img">
+<title>KAP Triage architecture: a nightly path from the Matriks API through local LLM extraction and code checks to the morning list; an any-time path from an analyst question through a LangGraph agent and code tools to a sourced answer, with a review panel and kap-kart; and local integrations (MCP server, n8n desk e-mails, and an SMTP MCP client that sends only after human approval).</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker></defs>
+<rect x="2" y="14" width="1236" height="124" rx="14" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="20" y="36" font-size="12" font-weight="600" fill="#59636e" text-anchor="start" letter-spacing="0.6">EVERY NIGHT · one vendor pull per day</text>
+<rect x="2" y="160" width="1236" height="124" rx="14" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="20" y="182" font-size="12" font-weight="600" fill="#59636e" text-anchor="start" letter-spacing="0.6">ANY TIME · the analyst asks, reviews and decides</text>
+<rect x="2" y="306" width="1236" height="124" rx="14" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="20" y="328" font-size="12" font-weight="600" fill="#59636e" text-anchor="start" letter-spacing="0.6">INTEGRATIONS · local only, a person approves what is sent</text>
+<rect x="12" y="48" width="176" height="74" rx="10" fill="#eaf5ff" stroke="#1f6feb" stroke-width="1.5"/>
+<rect x="12" y="60" width="4" height="50" rx="2" fill="#1f6feb"/>
+<text x="102.0" y="74" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Matriks API</text>
+<text x="102.0" y="93" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">disclosure texts</text>
+<text x="102.0" y="109" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">+ vendor records</text>
+<rect x="220" y="48" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="220" y="60" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="310.0" y="74" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Collector</text>
+<text x="310.0" y="93" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">OK · PARTIAL · FAILED ·</text>
+<text x="310.0" y="109" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">SKIPPED, under a lock</text>
+<rect x="428" y="48" width="176" height="74" rx="10" fill="#eaf5ff" stroke="#1f6feb" stroke-width="1.5"/>
+<rect x="428" y="60" width="4" height="50" rx="2" fill="#1f6feb"/>
+<text x="518.0" y="74" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">DuckDB</text>
+<text x="518.0" y="93" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">4 tables; only init-db</text>
+<text x="518.0" y="109" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">creates a usable one</text>
+<rect x="636" y="48" width="176" height="74" rx="10" fill="#f5f0ff" stroke="#8250df" stroke-width="1.5"/>
+<rect x="636" y="60" width="4" height="50" rx="2" fill="#8250df"/>
+<text x="726.0" y="74" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">LLM extraction</text>
+<text x="726.0" y="93" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">local gemma4:e4b,</text>
+<text x="726.0" y="109" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">each text read twice</text>
+<rect x="844" y="48" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="844" y="60" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="934.0" y="74" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Checks + defence</text>
+<text x="934.0" y="93" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">17 review reasons, vendor</text>
+<text x="934.0" y="109" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">cross-check, LLM judge</text>
+<rect x="1052" y="48" width="176" height="74" rx="10" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<rect x="1052" y="60" width="4" height="50" rx="2" fill="#1a7f37"/>
+<text x="1142.0" y="74" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Morning list</text>
+<text x="1142.0" y="93" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">importance in code,</text>
+<text x="1142.0" y="109" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">reasons + KAP links</text>
+<rect x="12" y="194" width="176" height="74" rx="10" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<rect x="12" y="206" width="4" height="50" rx="2" fill="#1a7f37"/>
+<text x="102.0" y="220" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Analyst question</text>
+<text x="102.0" y="239" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">Turkish chat</text>
+<text x="102.0" y="255" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">or a guided form</text>
+<rect x="220" y="194" width="176" height="74" rx="10" fill="#f5f0ff" stroke="#8250df" stroke-width="1.5"/>
+<rect x="220" y="206" width="4" height="50" rx="2" fill="#8250df"/>
+<text x="310.0" y="220" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">LangGraph agent</text>
+<text x="310.0" y="239" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">LLM proposes a route,</text>
+<text x="310.0" y="255" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">code validates it</text>
+<rect x="428" y="194" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="428" y="206" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="518.0" y="220" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Code tools + RAG</text>
+<text x="518.0" y="239" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">e5-large + reranker,</text>
+<text x="518.0" y="255" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">history, why it moved</text>
+<rect x="636" y="194" width="176" height="74" rx="10" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<rect x="636" y="206" width="4" height="50" rx="2" fill="#1a7f37"/>
+<text x="726.0" y="220" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Answer</text>
+<text x="726.0" y="239" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">database records</text>
+<text x="726.0" y="255" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">with KAP links</text>
+<rect x="844" y="194" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="844" y="206" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="934.0" y="220" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">kap-kart</text>
+<text x="934.0" y="239" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">card from any pasted</text>
+<text x="934.0" y="255" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">public KAP text</text>
+<rect x="1052" y="194" width="176" height="74" rx="10" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<rect x="1052" y="206" width="4" height="50" rx="2" fill="#1a7f37"/>
+<text x="1142.0" y="220" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Review panel</text>
+<text x="1142.0" y="239" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">confirm / reject, bound</text>
+<text x="1142.0" y="255" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">to one extraction</text>
+<rect x="12" y="340" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="12" y="352" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="102.0" y="366" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">MCP server</text>
+<text x="102.0" y="385" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">5 read-only tools</text>
+<text x="102.0" y="401" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">for local AI clients</text>
+<rect x="220" y="340" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="220" y="352" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="310.0" y="366" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">n8n desk e-mails</text>
+<text x="310.0" y="385" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">weekdays, no amounts;</text>
+<text x="310.0" y="401" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">inactive for live use</text>
+<rect x="428" y="340" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="428" y="352" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="518.0" y="366" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Desk e-mail</text>
+<text x="518.0" y="385" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">queued by the CLI,</text>
+<text x="518.0" y="401" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">LangGraph interrupt</text>
+<rect x="636" y="340" width="176" height="74" rx="10" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<rect x="636" y="352" width="4" height="50" rx="2" fill="#1a7f37"/>
+<text x="726.0" y="366" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Approval at /onay</text>
+<text x="726.0" y="385" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">approve, or reject</text>
+<text x="726.0" y="401" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">with a reason</text>
+<rect x="844" y="340" width="176" height="74" rx="10" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<rect x="844" y="352" width="4" height="50" rx="2" fill="#818b98"/>
+<text x="934.0" y="366" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">SMTP MCP client</text>
+<text x="934.0" y="385" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">@masa.local only,</text>
+<text x="934.0" y="401" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">sent after approval</text>
+<rect x="1052" y="340" width="176" height="74" rx="10" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<rect x="1052" y="352" width="4" height="50" rx="2" fill="#1a7f37"/>
+<text x="1142.0" y="366" font-size="14.5" font-weight="600" fill="#1f2328" text-anchor="middle">Desk inboxes</text>
+<text x="1142.0" y="385" font-size="12" font-weight="400" fill="#59636e" text-anchor="middle">local Mailpit</text>
+<path d="M190 85.0 H217" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M398 85.0 H425" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M606 85.0 H633" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M814 85.0 H841" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1022 85.0 H1049" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M190 231.0 H217" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M398 231.0 H425" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M606 231.0 H633" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M606 377.0 H633" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M814 377.0 H841" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1022 377.0 H1049" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M516.0 124 V191" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="524.0" y="162.0" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="start">all past disclosures</text>
+<path d="M1140.0 124 V191" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="1148.0" y="162.0" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="start">flagged items</text>
+<path d="M308.0 416 V426 H1140.0 V417" fill="none" stroke="#818b98" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="20" y="445" width="14" height="14" rx="3" fill="#f5f0ff" stroke="#8250df" stroke-width="1.5"/>
+<text x="41" y="456" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">LLM</text>
+<rect x="75.6" y="445" width="14" height="14" rx="3" fill="#ffffff" stroke="#818b98" stroke-width="1.5"/>
+<text x="96.6" y="456" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">code</text>
+<rect x="138.39999999999998" y="445" width="14" height="14" rx="3" fill="#eaf5ff" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="159.39999999999998" y="456" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">data</text>
+<rect x="201.2" y="445" width="14" height="14" rx="3" fill="#edfbef" stroke="#1a7f37" stroke-width="1.5"/>
+<text x="222.2" y="456" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">what people see and decide</text>
+<text x="432.4" y="456" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="start">dashed: runs without licensed data  ·  the LLM reads, code decides, a person confirms</text>
+</svg>
