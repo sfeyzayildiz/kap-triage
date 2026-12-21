@@ -47,22 +47,26 @@ One analyst's daily work on one disclosure type, "Yeni İş İlişkisi" (new bus
 <sub>Local analyst panel on made-up sample data. SGL1's 840,000,000 TL is a prepared, misled model answer; the real text says 8,400,000 TL.</sub>
 
 ### The analyst panel
-A local web panel (FastAPI, Turkish screens) is where the analyst works. A typical morning: open the overview, read the flagged items first and confirm or reject each flag against the KAP text, then ask questions about the companies on the list. A desk e-mail goes out only after it is approved. Run it on made-up data with `python main.py panel --sample` and open `http://127.0.0.1:8765/genel`.
 
-| Page | What the analyst does there | Needs local Ollama |
+Analysts use a local web panel built with FastAPI. The interface is in Turkish. A typical morning starts on the overview page. The analyst reviews flagged items first, checks each flag against the original KAP disclosure and confirms or rejects it. The analyst can then ask questions about the companies on the list. The system sends the desk e-mail only after approval.
+
+To try the panel with fictional data, run `python main.py panel --sample` and open `http://127.0.0.1:8765/genel`.
+
+| Page | What the analyst can do | Needs local Ollama |
 |---|---|---|
-| Genel bakış (`/genel`) | The morning list: flagged items first, then the rest by importance, with filters for day, company, importance and review status, and one to show only the companies on the watchlist | no |
-| Sabah listeleri (`/days`) | Every saved morning list by day, with its counts of high-importance and flagged items | no |
-| Day page (`/day/<date>`) | Each disclosure as a card: the amount next to its source sentence, the reasons, a price chart against XU100, the confirm / reject buttons and "Takibe al" (add to the watchlist) | no |
-| Araştırma (`/`) | Chat in Turkish ("Bugün neye bakmalıyım?", "Hisse neden yükseldi?") and topic search over all past disclosures | yes |
-| Rehberli sorgu (`/form`) | The same questions as a two-step form: pick the question type, then the company and date | for search and the company brief |
-| Bildirim kartı (`/kart`) | kap-kart: paste any public KAP text and get the checked card; 8 prepared examples run without a model | for pasted text |
-| Kontrol geçmişi (`/kontroller`) | Every confirm / reject decision, with counts per flag type | no |
-| E-posta onayı (`/onay`) | A prepared desk e-mail waits here; it is sent only after approval, and a reject needs a reason | no |
-| Haftalık temalar (`/themes`) | Disclosures grouped by topic, per week (weak: a template effect) | no |
-| Güvenilirlik, Veri ve Sistem | The measured results, and the system's layers, collection health and verification record | no |
+| Genel bakış (`/genel`) | Review flagged items first, followed by the remaining items in order of importance. Filter by day, company, importance or review status, or show only companies on the watchlist. | no |
+| Sabah listeleri (`/days`) | Browse all saved morning lists by date and see separate counts of high-importance items and flagged items for each list. | no |
+| Day page (`/day/<date>`) | Review each disclosure on a card that shows the amount beside its source sentence, the reasons for its priority and a price chart comparing the stock with XU100. Confirm or reject the flag, or select "Takibe al" to add the company to the watchlist. | no |
+| Araştırma (`/`) | Ask questions in Turkish ("Bugün neye bakmalıyım?", "Hisse neden yükseldi?") and search all past disclosures by topic. | yes |
+| Rehberli sorgu (`/form`) | Ask the same questions using a two-step form. First choose the question type, then select the company and date. | for search and the company brief |
+| Bildirim kartı (`/kart`) | Paste any public KAP disclosure text into kap-kart to get a checked card. The 8 prepared examples work without a model. | for pasted text |
+| Kontrol geçmişi (`/kontroller`) | Review all decisions to confirm or reject flags and see counts by flag type. | no |
+| E-posta onayı (`/onay`) | Approve or reject the draft desk e-mail before it is sent. Rejection requires a reason. | no |
+| Haftalık temalar (`/themes`) | View each week's disclosures grouped by topic. The groups are of limited quality because they mostly reflect shared wording in the disclosure template rather than actual differences between topics. | no |
+| Güvenilirlik (`/guvenilirlik`) | Review the measured results. | no |
+| Veri ve Sistem (`/sistem`) | View the system's layers, check the health of data collection and review the verification record. | no |
 
-The walkthrough GIF above shows these pages in order; its step-by-step caption is in [engineering](docs/engineering.md#two-ways-to-view-the-ui), and each page's evidence is in the [system guide](docs/system_guide.md#6-human-review-and-the-panel).
+The walkthrough GIF above shows these pages in order. The [engineering notes](docs/engineering.md#two-ways-to-view-the-ui) provide a step-by-step caption. The [system guide](docs/system_guide.md#6-human-review-and-the-panel) lists the evidence for each page.
 
 ## Architecture
 <picture>
