@@ -22,11 +22,11 @@ It covers one disclosure type, "Yeni İş İlişkisi" (new business: contracts, 
 
 | Result | Pass rule written before the run | Cost |
 |---|---|---|
-| **1/100** silent errors on unseen disclosures (Set C; 95% upper bound 4.7%) | ≤ 1 silent, ≤ 15% flagged | 11/100 sent to a person |
+| **1/100** silent errors on unseen disclosures (Set C; 95% upper bound 4.7%) | ≤ 1 silent, ≤ 15% flagged | 11/100 sent to a person; one reading |
 | **9 → 0** of 18 hidden-instruction attacks pass silently (95% upper bound 15.3%) | ≤ 1 of 18; ≤ 6/200 new flags | 3/200 extra flags on normal texts |
-| **22–26%** of 50 newer disclosures sent to a person (Set D) | the 15% budget | **above the bar**, reported as an open issue |
+| **22–26%** of 50 newer disclosures sent to a person (Set D, two readings) | the 15% budget | **above the bar**, reported as an open issue |
 
-The first frozen prompt failed its bar on unseen texts (4/100 silent). Code checks built from those errors then passed on a fresh held-out set, under a [plan](docs/set_c_plan.md) committed before sampling and labeling. Several ideas were rejected by their own bars, including a text-pattern injection filter, BM25 search and LLM-written cited answers. Five published results are recounted from `evidence/` by `python main.py verify-results` in CI. Details: [research and results](docs/research.md#what-was-measured).
+The first frozen prompt failed its bar on unseen texts (4/100 silent). Code checks built from those errors then passed on a fresh held-out set, under a [plan](docs/set_c_plan.md) committed before sampling, labeling and the model run. Several ideas were rejected by their own bars, including a text-pattern injection filter, BM25 search and LLM-written cited answers. Five published results are recounted from `evidence/` by `python main.py verify-results` in CI. Details: [research and results](docs/research.md#what-was-measured).
 
 ## How it works
 
@@ -39,7 +39,7 @@ The first frozen prompt failed its bar on unseen texts (4/100 silent). Code chec
 - **Prioritise:** a morning list with reasons and KAP links, scored by code.
 - **Search and answer:** Turkish questions over all past disclosures with `turkish-e5-large` embeddings and a `bge-reranker-v2-m3` reranker; a LangGraph agent proposes a route and code validates it.
 - **Review and approve:** a FastAPI panel where each decision is bound to the exact extraction it judged; a desk e-mail is sent only after approval.
-- **Connect:** an MCP server with 5 read-only tools; weekday desk e-mails through n8n.
+- **Connect:** an MCP server with 5 read-only tools; weekday desk e-mails through n8n (built and measured, not active for live use).
 
 Each stage with its evidence: [system guide](docs/system_guide.md).
 
@@ -51,7 +51,7 @@ Each stage with its evidence: [system guide](docs/system_guide.md).
 More: [engineering notes](docs/engineering.md).
 
 ## Status
-Research prototype, not in live use. Version 1 ran nightly on real data until 30 Nov 2026. Data permission from Matriks runs to the end of December 2026; after that the nightly pipeline stops, while kap-kart, the sample data and the code stay.
+Research prototype, not in live use. Version 1 ran nightly on real data; as of 30 Nov 2026 the nightly job is not running, and version 2 has not run on live data. Data permission from Matriks runs to the end of December 2026; after that the nightly pipeline stops, while kap-kart, the sample data and the code stay.
 
 ## Try it
 Python 3.12, and Node.js 22 for the tests. No licensed data or model download is needed:
@@ -71,21 +71,21 @@ The read-only synthetic demo needs only `fastapi` and `uvicorn`:
 python -m uvicorn kap_triage.demo.app:app --host 127.0.0.1 --port 8765 --no-access-log
 ```
 
-The chat and kap-kart need [Ollama](https://ollama.com) with `gemma4:e4b` (about 9.5 GB). More: [run it yourself](docs/engineering.md#run-it-yourself) · [10-minute tour](sample/README.md#a-10-minute-tour).
+The chat, the company brief and kap-kart need [Ollama](https://ollama.com) with `gemma4:e4b` (about 9.5 GB). More: [run it yourself](docs/engineering.md#run-it-yourself) · [10-minute tour](sample/README.md#a-10-minute-tour).
 
 ## Limits
 - **Small evaluation sets, wide bounds:** 100 / 48 / 20 / 18 items, one labeler, and companies repeat across sets.
-- **High review rate:** about 1 in 4 newer disclosures goes to a person, above the 15% budget.
+- **High review rate:** about 1 in 4 to 1 in 5 newer disclosures goes to a person, above the 15% budget set for Set C.
 - **No currency-consistency check yet**, for example a TRY reading of a sentence that names USD when there is no vendor record.
 - **Open question-understanding issues:** a lower-case ticker lost the company in 17 of 40 questions, and no answer to an unsupported period said so (0 of 40).
 - **One disclosure type:** two more were piloted and did not pass their bars.
 
-Before live use, the currency check and the binding of saved readings to their source text must be added. All limits: [known issues](docs/known_issues.md) · [system card](docs/system_card.md).
+Before live use, the currency check and the binding of saved readings and decisions to their source text must be added, and the [deployment checklist](docs/runbook.md#post-audit-deployment-checklist) must pass. All limits: [known issues](docs/known_issues.md) · [system card](docs/system_card.md).
 
 ## Authorship
-**Feyza Yıldız** ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct–Nov 2026; selected as one of five final projects awarded internship support (18 Dec 2026). I chose the problem, obtained the data permission, labeled all gold data, wrote the evaluation questions and attacks, set every pass rule before its run and ran every measurement. Most code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests. [How this was built](docs/research.md#how-this-was-built).
+**Feyza Yıldız** ([LinkedIn](https://www.linkedin.com/in/feyza-yildiz/)), BTK Akademi AI workshop, Entertech İstanbul Teknokent, Oct–Nov 2026; selected as one of five final projects awarded internship support (18 Dec 2026). I chose the problem, obtained the data permission, labeled all gold data, wrote the evaluation questions and sealed attacks, approved every pass rule before its run, ran every measurement and decided what was adopted. Most code was written with an AI coding assistant (Claude Code) under my direction, as pull requests with tests. [How this was built](docs/research.md#how-this-was-built).
 
 ## Data and license
-Disclosure texts and records come from Matriks and are used with permission; licensed files stay under `data/`, which is never committed. Screenshots, the demo and the tests use made-up data. Models run locally, so no code path sends licensed data to a third-party AI service. Code is MIT ([LICENSE](LICENSE)); the license covers the code, not the data.
+Disclosure texts and records come from Matriks and are used with permission; licensed files stay under `data/`, which is never committed. Screenshots, the demo and the tests use made-up data; a few tests contain short fragments of public KAP disclosure texts. Models run locally, so no code path sends licensed data to a third-party AI service. Code is MIT ([LICENSE](LICENSE)); the license covers the code, not the data.
 
 **Full overview** (panel pages, engineering safeguards, end-to-end diagnostic, documentation map): [docs/overview.md](docs/overview.md)
