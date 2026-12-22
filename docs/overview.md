@@ -24,7 +24,7 @@ One analyst's daily work on one disclosure type, "Yeni İş İlişkisi" (new bus
 
 | | Capability | Built with | Status |
 |---|---|---|---|
-| 1 | **Collect and store** each night's disclosures and vendor records; runs end `OK`, `PARTIAL`, `FAILED` or `SKIPPED`, one vendor pull per day | Matriks API, launchd, DuckDB | v1 ran nightly on real data (stopped 30 Nov 2026); v2 tested, not run live |
+| 1 | **Collect and store** each night's disclosures and vendor records; runs end `OK`, `PARTIAL`, `FAILED` or `SKIPPED`, one vendor pull per day | Matriks API, launchd, DuckDB | v1 ran nightly on real data (not running as of 30 Nov 2026); v2 tested, not run live |
 | 2 | **Extract and check** amount, currency, counterparty, duration, revision; each text read twice; 17 review reasons and an injection judge route unclear items to a person | Ollama `gemma4:e4b`, fixed schema, code rules | measured |
 | 3 | **Prioritise** a morning list with reasons and KAP links; flagged items get no score until confirmed | code | measured |
 | 4 | **Search** all past disclosures by topic, company and period | `turkish-e5-large`, `bge-reranker-v2-m3` | measured |
