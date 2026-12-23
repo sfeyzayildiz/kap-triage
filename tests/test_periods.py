@@ -1,7 +1,26 @@
 """kap_triage/assistant/periods.py: the checks of the v1 self-test in periods.py, on made-up data (no network, no real data)."""
 
 from datetime import date
-from kap_triage.assistant.periods import months_back, period, question_period
+
+import pytest
+
+from kap_triage.assistant.periods import months_back, period, question_period, word_date
+
+# written out by hand: str.upper() turns "i" into "I", but Turkish writes "İ"
+MONTH_NAMES = [
+    ('ocak', 'Ocak', 'OCAK'),
+    ('şubat', 'Şubat', 'ŞUBAT'),
+    ('mart', 'Mart', 'MART'),
+    ('nisan', 'Nisan', 'NİSAN'),
+    ('mayıs', 'Mayıs', 'MAYIS'),
+    ('haziran', 'Haziran', 'HAZİRAN'),
+    ('temmuz', 'Temmuz', 'TEMMUZ'),
+    ('ağustos', 'Ağustos', 'AĞUSTOS'),
+    ('eylül', 'Eylül', 'EYLÜL'),
+    ('ekim', 'Ekim', 'EKİM'),
+    ('kasım', 'Kasım', 'KASIM'),
+    ('aralık', 'Aralık', 'ARALIK'),
+]
 
 
 def test_periods():
@@ -51,3 +70,32 @@ def test_periods():
     assert question_period('28 Ekim ve geçen hafta', t) is None and question_period('dün geçen hafta', t) is None
     assert question_period('geçen hafta', t) == (date(2026, 11, 2), date(2026, 11, 8))
     print(f'self-test ok: {len(cases) + 18} checks')
+
+
+@pytest.mark.parametrize(
+    'name, month', [(name, month) for month, names in enumerate(MONTH_NAMES, start=1) for name in names]
+)
+def test_word_date_reads_every_month_in_every_case(name, month):
+    today = date(2026, 12, 23)
+    assert word_date(f'{name} ayında ne oldu, 5 {name} 2025 bildirimleri', today) == date(2025, month, 5)
+    assert word_date(f'5 {name} bildirimleri', today) == date(2026, month, 5)  # no year: this year
+
+
+@pytest.mark.parametrize(
+    'name, month',
+    [
+        ('NISAN', 4),  # typed on an English keyboard: I instead of İ
+        ('HAZIRAN', 6),
+        ('EKIM', 10),
+        ('nısan', 4),  # ı instead of i: this raised a KeyError
+        ('MAYİS', 5),  # İ instead of I
+        ('ARALİK', 12),
+        ('EKI\u0307M', 10),  # İ stored as two characters: I + combining dot
+    ],
+)
+def test_word_date_reads_mixed_up_i_letters(name, month):
+    assert word_date(f'5 {name} 2026', date(2026, 12, 23)) == date(2026, month, 5)
+
+
+def test_uppercase_written_day_wins_over_a_period():
+    assert question_period('28 EKİM ve geçen hafta', date(2026, 11, 13)) is None
