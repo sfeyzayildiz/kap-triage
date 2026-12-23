@@ -124,7 +124,7 @@ def period(question, today):
 
 
 def word_date(question, today):
-    q = question.lower()
+    q = fold(question)  # not str.lower(): it splits "İ" into two characters, so "EKİM" did not match
     if re.search(r'\bdün\b|\bdun\b', q):
         return today - timedelta(days=1)
     if re.search(r'\bbugün\b|\bbugun\b', q):
